@@ -10,10 +10,11 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardSafe, PulseDot } from '../components/Motion';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import {
   authenticateWithBiometrics,
@@ -69,6 +71,18 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
   const [bmLabel, setBmLabel] = useState('Important point');
   const voicePlayerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (voicePlayerRef.current) {
+        try {
+          voicePlayerRef.current.remove();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+  }, []);
 
   // Vault PIN & Docs
   const [pinInput, setPinInput] = useState('');
@@ -436,9 +450,12 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
           /* VOICE RECORDER */
           <>
             <Card theme={theme} style={{ marginBottom: 10, alignItems: 'center' }}>
-              <Text style={{ fontSize: 13, fontWeight: '800', color: recState.isRecording ? theme.danger : theme.text }}>
-                {recState.isRecording ? '● RECORDING LECTURE...' : 'Lecture & Quick Voice Recorder'}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {recState.isRecording ? <PulseDot color={theme.danger} size={9} /> : null}
+                <Text style={{ fontSize: 13, fontWeight: '800', color: recState.isRecording ? theme.danger : theme.text }}>
+                  {recState.isRecording ? 'RECORDING LECTURE...' : 'Lecture & Quick Voice Recorder'}
+                </Text>
+              </View>
               <Text style={{ fontSize: 34, fontWeight: '900', color: theme.text, marginVertical: 6, fontVariant: ['tabular-nums'] }}>
                 {formatDuration(Math.round((recState.durationMillis || 0) / 1000))}
               </Text>
@@ -575,7 +592,7 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
                   </View>
                   {revealed[doc.id] ? (
                     <View style={{ backgroundColor: theme.surfaceAlt, padding: 8, borderRadius: 8, marginTop: 8 }}>
-                      <Text selectable style={{ fontSize: 12.5, color: theme.text, fontFamily: 'Courier' }}>
+                      <Text selectable style={{ fontSize: 12.5, color: theme.text, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }) }}>
                         {revealed[doc.id]}
                       </Text>
                     </View>
@@ -591,6 +608,7 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
       {/* Add Note Modal */}
       <Modal visible={noteOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setNoteOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>New Note &amp; Attachments</Text>
             <TouchableOpacity onPress={() => setNoteOpen(false)}>
@@ -619,12 +637,14 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
             ))}
             <PrimaryButton theme={theme} label="Save Note" icon="checkmark-circle" onPress={saveNote} style={{ marginTop: 8 }} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
 
       {/* Add Vault Doc Modal */}
       <Modal visible={docOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setDocOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>Add Encrypted Document</Text>
             <TouchableOpacity onPress={() => setDocOpen(false)}>
@@ -649,6 +669,7 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
             {dUri ? <Text style={{ fontSize: 11.5, color: theme.success, marginBottom: 8 }}>✓ File attached locally</Text> : null}
             <PrimaryButton theme={theme} label="Encrypt & Save to Vault" icon="shield-checkmark" onPress={saveVaultDoc} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
     </View>

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardSafe } from '../components/Motion';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
@@ -247,11 +248,11 @@ export function CalendarScreen({ theme }: { theme: AppTheme }) {
               })}
             </View>
 
-            <View style={styles.legend}>
-              <Text style={styles.legItem}><Text style={{ color: theme.success }}>●</Text> Holiday</Text>
-              <Text style={styles.legItem}><Text style={{ color: theme.danger }}>●</Text> Exam</Text>
-              <Text style={styles.legItem}><Text style={{ color: theme.warning }}>●</Text> Quiz/HW</Text>
-              <Text style={styles.legItem}><Text style={{ color: theme.primary }}>●</Text> Academic</Text>
+            <View style={[styles.legend, { borderTopColor: theme.borderLight }]}>
+              <Text style={[styles.legItem, { color: theme.textMuted }]}><Text style={{ color: theme.success }}>●</Text> Holiday</Text>
+              <Text style={[styles.legItem, { color: theme.textMuted }]}><Text style={{ color: theme.danger }}>●</Text> Exam</Text>
+              <Text style={[styles.legItem, { color: theme.textMuted }]}><Text style={{ color: theme.warning }}>●</Text> Quiz/HW</Text>
+              <Text style={[styles.legItem, { color: theme.textMuted }]}><Text style={{ color: theme.primary }}>●</Text> Academic</Text>
             </View>
           </Card>
 
@@ -343,6 +344,7 @@ export function CalendarScreen({ theme }: { theme: AppTheme }) {
       {/* Add Event / Holiday Modal */}
       <Modal visible={addOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAddOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>Add Calendar Event / Holiday</Text>
             <TouchableOpacity onPress={() => setAddOpen(false)}>
@@ -376,12 +378,14 @@ export function CalendarScreen({ theme }: { theme: AppTheme }) {
             <LabeledInput theme={theme} label="Notes / Details" value={evDesc} onChangeText={setEvDesc} multiline placeholder="Any extra context..." />
             <PrimaryButton theme={theme} label="Save Event" icon="calendar" onPress={saveEvent} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
 
       {/* Bulk JSON Import Modal */}
       <Modal visible={importOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setImportOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>Bulk Feed Academic JSON</Text>
             <TouchableOpacity onPress={() => setImportOpen(false)}>
@@ -414,6 +418,7 @@ export function CalendarScreen({ theme }: { theme: AppTheme }) {
             />
             <PrimaryButton theme={theme} label="Import into Live Calendar" icon="cloud-download" onPress={runImport} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
     </View>

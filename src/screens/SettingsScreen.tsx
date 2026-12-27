@@ -180,9 +180,21 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
               autoCapitalize="none"
               placeholder="xxxx.apps.googleusercontent.com"
             />
-            <Text selectable style={{ fontSize: 10.5, color: theme.textMuted, marginBottom: 8 }}>
-              Redirect URI: {redirectUri}
-            </Text>
+            <View style={{ backgroundColor: theme.surfaceAlt, padding: 9, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text selectable style={{ flex: 1, fontSize: 10.5, color: theme.textSecondary }}>
+                Redirect URI: {redirectUri}
+              </Text>
+              <PrimaryButton
+                theme={theme}
+                label="Copy"
+                variant="secondary"
+                style={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                onPress={async () => {
+                  await Clipboard.setStringAsync(redirectUri);
+                  showToast('Redirect URI copied!');
+                }}
+              />
+            </View>
             <PrimaryButton
               theme={theme}
               label="Connect Google Drive"

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AnimatedProgressBar, KeyboardSafe } from '../components/Motion';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, SUBJECT_COLORS, useLayout } from '../theme/theme';
@@ -233,8 +234,8 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
 
                     {/* Attendance progress */}
                     <View style={[styles.attBox, { backgroundColor: theme.surfaceAlt }]}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: statusColor }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 5 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: statusColor, flexShrink: 1 }}>
                           Attendance: {stats.totalHeld > 0 ? `${stats.percentage.toFixed(1)}%` : '—'} ({stats.present}/{stats.totalHeld})
                         </Text>
                         <View style={{ flexDirection: 'row', gap: 5 }}>
@@ -258,7 +259,13 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
                           </TouchableOpacity>
                         </View>
                       </View>
-                      <Text style={{ fontSize: 11, color: theme.textMuted, marginTop: 2 }}>{stats.message}</Text>
+                      <AnimatedProgressBar
+                        progress={stats.totalHeld > 0 ? stats.percentage / 100 : 1}
+                        trackColor={theme.border}
+                        fillColor={statusColor}
+                        height={5.5}
+                      />
+                      <Text style={{ fontSize: 11, color: theme.textMuted, marginTop: 4 }}>{stats.message}</Text>
                     </View>
 
                     <View style={styles.metaStrip}>
@@ -298,10 +305,10 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
                   entries.map(({ s, sl }) => (
                     <View key={sl.id} style={styles.ttRow}>
                       <View style={[styles.dot, { backgroundColor: s.color }]} />
-                      <Text style={{ width: 120, fontSize: 12, fontWeight: '700', color: theme.textSecondary }}>
-                        {formatTime12h(sl.startTime)} – {formatTime12h(sl.endTime)}
+                      <Text style={{ width: 84, fontSize: 11.5, fontWeight: '700', color: theme.textSecondary }}>
+                        {sl.startTime}–{sl.endTime}
                       </Text>
-                      <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '700', color: theme.text }}>
+                      <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, fontWeight: '700', color: theme.text }}>
                         {s.code} • {s.name}
                       </Text>
                       {sl.room ? <Text style={{ fontSize: 11, color: theme.textMuted }}>{sl.room}</Text> : null}
@@ -318,6 +325,7 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
       {/* Add/Edit Subject Modal */}
       <Modal visible={modalOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setModalOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>{editing ? 'Edit Subject' : 'New Subject Profile'}</Text>
             <TouchableOpacity onPress={() => setModalOpen(false)}>
@@ -407,6 +415,7 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
             <PrimaryButton theme={theme} label={editing ? 'Save Changes' : 'Create Subject'} icon="checkmark-circle" onPress={save} />
             <View style={{ height: 30 }} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
     </View>

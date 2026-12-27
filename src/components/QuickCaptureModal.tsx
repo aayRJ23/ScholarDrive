@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardSafe } from './Motion';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { Priority } from '../types/models';
@@ -115,6 +116,7 @@ export function QuickCaptureModal({
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={[styles.wrap, { backgroundColor: theme.bg }]}>
+        <KeyboardSafe>
         <View style={styles.header}>
           <Text style={[styles.title, { color: theme.text }]}>Quick Capture</Text>
           <TouchableOpacity onPress={onClose}>
@@ -208,6 +210,7 @@ export function QuickCaptureModal({
 
           <PrimaryButton theme={theme} label="Save Instantly" icon="checkmark-circle" onPress={handleSave} style={{ marginTop: 12 }} />
         </ScrollView>
+        </KeyboardSafe>
       </SafeAreaView>
     </Modal>
   );

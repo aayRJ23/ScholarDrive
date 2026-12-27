@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
@@ -187,36 +189,40 @@ export function TodayScreen({
 
       {/* Mentor Card */}
       {data.settings.mentorEnabled ? (
-        <View style={[styles.mentor, { backgroundColor: theme.navy }]}>
-          <View style={styles.mentorHead}>
-            <Ionicons name="sparkles" size={15} color="#38BDF8" />
-            <Text style={styles.mentorLabel}>DAILY MENTOR GUIDE</Text>
+        <FadeSlideIn delayMs={40}>
+          <View style={[styles.mentor, { backgroundColor: theme.navy }]}>
+            <View style={styles.mentorHead}>
+              <PulseDot color="#38BDF8" size={7} />
+              <Text style={styles.mentorLabel}>DAILY MENTOR GUIDE</Text>
+            </View>
+            <Text style={styles.mentorText}>{mentorMessage}</Text>
           </View>
-          <Text style={styles.mentorText}>{mentorMessage}</Text>
-        </View>
+        </FadeSlideIn>
       ) : null}
 
       {/* KPI Quick Strip */}
-      <View style={styles.kpiRow}>
-        <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('subjects')}>
-          <Text style={[styles.kpiVal, { color: theme.primary }]}>{todayClasses.length}</Text>
-          <Text style={[styles.kpiLbl, { color: theme.textMuted }]}>Classes Today</Text>
-        </Card>
-        <Card theme={theme} style={styles.kpi} onPress={onOpenCapture}>
-          <Text style={[styles.kpiVal, { color: theme.warning }]}>
-            {data.homework.filter((h) => !h.completed).length}
-          </Text>
-          <Text style={[styles.kpiLbl, { color: theme.textMuted }]}>Pending HW</Text>
-        </Card>
-        <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('focus')}>
-          <Text style={[styles.kpiVal, { color: theme.accent }]}>{todayFocusMins}m</Text>
-          <Text style={[styles.kpiLbl, { color: theme.textMuted }]}>Focused Today</Text>
-        </Card>
-        <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('vault')}>
-          <Text style={[styles.kpiVal, { color: theme.success }]}>{data.notes.length}</Text>
-          <Text style={[styles.kpiLbl, { color: theme.textMuted }]}>Saved Notes</Text>
-        </Card>
-      </View>
+      <FadeSlideIn delayMs={80}>
+        <View style={styles.kpiRow}>
+          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('subjects')}>
+            <Text style={[styles.kpiVal, { color: theme.primary }]} adjustsFontSizeToFit numberOfLines={1}>{todayClasses.length}</Text>
+            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Classes</Text>
+          </Card>
+          <Card theme={theme} style={styles.kpi} onPress={onOpenCapture}>
+            <Text style={[styles.kpiVal, { color: theme.warning }]} adjustsFontSizeToFit numberOfLines={1}>
+              {data.homework.filter((h) => !h.completed).length}
+            </Text>
+            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Pending</Text>
+          </Card>
+          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('focus')}>
+            <Text style={[styles.kpiVal, { color: theme.accent }]} adjustsFontSizeToFit numberOfLines={1}>{todayFocusMins}m</Text>
+            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Focused</Text>
+          </Card>
+          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('vault')}>
+            <Text style={[styles.kpiVal, { color: theme.success }]} adjustsFontSizeToFit numberOfLines={1}>{data.notes.length}</Text>
+            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Notes</Text>
+          </Card>
+        </View>
+      </FadeSlideIn>
 
       {todayHoliday ? (
         <Card theme={theme} style={{ backgroundColor: theme.successSoft, borderColor: theme.success, marginBottom: 8 }}>
@@ -267,24 +273,31 @@ export function TodayScreen({
                 >
                   <View style={styles.classTop}>
                     <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
                         <Text style={[styles.classCode, { color: c.color }]}>{c.code}</Text>
-                        {c.isNow ? <Badge label="LIVE NOW" bg={c.color} fg="#FFFFFF" /> : null}
+                        {c.isNow ? (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: c.color, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                            <PulseDot color="#FFFFFF" size={6} />
+                            <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' }}>LIVE</Text>
+                          </View>
+                        ) : null}
                         <Badge
                           label={c.kind.replace('_', ' ').toUpperCase()}
                           bg={theme.surfaceAlt}
                           fg={theme.textMuted}
                         />
                       </View>
-                      <Text style={[styles.className, { color: theme.text }]}>{c.name}</Text>
-                      <Text style={[styles.classMeta, { color: theme.textMuted }]}>
+                      <Text style={[styles.className, { color: theme.text }]} numberOfLines={1}>{c.name}</Text>
+                      <Text style={[styles.classMeta, { color: theme.textMuted }]} numberOfLines={1}>
                         {formatTime12h(c.startTime)} – {formatTime12h(c.endTime)}
                         {c.room ? ` • ${c.room}` : ''}
                       </Text>
                     </View>
                     <View style={styles.attBtns}>
-                      <TouchableOpacity
+                      <PressableScale
+                        scaleTo={0.86}
                         onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                           markAttendance(c.subjectId, todayKey, 'present', c.slotId);
                           showToast(`${c.code}: Marked Present`);
                         }}
@@ -296,9 +309,11 @@ export function TodayScreen({
                         <Text style={[styles.attTxt, { color: att === 'present' ? '#FFF' : theme.textSecondary }]}>
                           P
                         </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
+                      </PressableScale>
+                      <PressableScale
+                        scaleTo={0.86}
                         onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                           markAttendance(c.subjectId, todayKey, 'absent', c.slotId);
                           showToast(`${c.code}: Marked Absent`);
                         }}
@@ -310,9 +325,11 @@ export function TodayScreen({
                         <Text style={[styles.attTxt, { color: att === 'absent' ? '#FFF' : theme.textSecondary }]}>
                           A
                         </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
+                      </PressableScale>
+                      <PressableScale
+                        scaleTo={0.86}
                         onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                           markAttendance(c.subjectId, todayKey, 'cancelled', c.slotId);
                           showToast(`${c.code}: Marked Cancelled`);
                         }}
@@ -324,7 +341,7 @@ export function TodayScreen({
                         <Text style={[styles.attTxt, { color: att === 'cancelled' ? '#FFF' : theme.textSecondary }]}>
                           C
                         </Text>
-                      </TouchableOpacity>
+                      </PressableScale>
                     </View>
                   </View>
                 </Card>

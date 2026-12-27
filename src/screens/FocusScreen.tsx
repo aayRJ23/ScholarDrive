@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AnimatedProgressBar, KeyboardSafe, PulseDot } from '../components/Motion';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import { cancelNotification, scheduleTimerNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound, stopAlarmSound } from '../services/sounds';
@@ -175,20 +176,24 @@ export function FocusScreen({ theme }: { theme: AppTheme }) {
         {tab === 'timer' ? (
           <>
             <Card theme={theme} style={styles.timerCard}>
-              <Badge
-                label={running ? 'RUNNING (BACKGROUND-SAFE)' : ringing ? 'TIME UP!' : mode.toUpperCase()}
-                bg={ringing ? theme.dangerSoft : running ? theme.successSoft : theme.primarySoft}
-                fg={ringing ? theme.danger : running ? theme.success : theme.primary}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {running ? <PulseDot color={theme.success} size={8} /> : null}
+                {ringing ? <PulseDot color={theme.danger} size={8} /> : null}
+                <Badge
+                  label={running ? 'RUNNING (BACKGROUND-SAFE)' : ringing ? 'TIME UP!' : mode.toUpperCase()}
+                  bg={ringing ? theme.dangerSoft : running ? theme.successSoft : theme.primarySoft}
+                  fg={ringing ? theme.danger : running ? theme.success : theme.primary}
+                />
+              </View>
               <Text style={[styles.clock, { color: ringing ? theme.danger : theme.text }]}>
                 {formatDuration(remainingSec)}
               </Text>
-              <View style={[styles.progressTrack, { backgroundColor: theme.surfaceAlt }]}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    { width: `${Math.round(progress * 100)}%`, backgroundColor: mode === 'break' ? theme.success : theme.primary },
-                  ]}
+              <View style={{ width: '100%', marginBottom: 14 }}>
+                <AnimatedProgressBar
+                  progress={progress}
+                  trackColor={theme.surfaceAlt}
+                  fillColor={ringing ? theme.danger : mode === 'break' ? theme.success : theme.primary}
+                  height={9}
                 />
               </View>
 
@@ -364,6 +369,7 @@ export function FocusScreen({ theme }: { theme: AppTheme }) {
       {/* New Reminder Modal */}
       <Modal visible={remOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setRemOpen(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
           <View style={styles.modalHead}>
             <Text style={[styles.title, { color: theme.text }]}>New Reminder / Routine</Text>
             <TouchableOpacity onPress={() => setRemOpen(false)}>
@@ -425,6 +431,7 @@ export function FocusScreen({ theme }: { theme: AppTheme }) {
 
             <PrimaryButton theme={theme} label="Schedule Reminder" icon="alarm" onPress={saveReminder} style={{ marginTop: 10 }} />
           </ScrollView>
+          </KeyboardSafe>
         </SafeAreaView>
       </Modal>
     </View>

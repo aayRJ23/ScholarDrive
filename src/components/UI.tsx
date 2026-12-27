@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import React from 'react';
 import {
   StyleProp,
@@ -10,6 +11,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { AppTheme } from '../theme/theme';
+import { PressableScale } from './Motion';
 
 export function Card({
   theme,
@@ -27,13 +29,18 @@ export function Card({
     borderColor: theme.borderLight,
     borderWidth: 1,
     borderRadius: 16,
-    padding: 14,
+    padding: 13,
+    shadowColor: '#0B192C',
+    shadowOpacity: theme.isDark ? 0.25 : 0.045,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: theme.isDark ? 0 : 1,
   };
   if (onPress) {
     return (
-      <TouchableOpacity activeOpacity={0.78} onPress={onPress} style={[baseStyle, style]}>
+      <PressableScale onPress={onPress} scaleTo={0.98} haptic style={[baseStyle, style]}>
         {children}
-      </TouchableOpacity>
+      </PressableScale>
     );
   }
   return <View style={[baseStyle, style]}>{children}</View>;
@@ -78,14 +85,28 @@ export function Chip({
   const bg = selected ? color || theme.primary : theme.surfaceAlt;
   const fg = selected ? '#FFFFFF' : theme.textSecondary;
   return (
-    <TouchableOpacity
-      activeOpacity={0.75}
-      onPress={onPress}
+    <PressableScale
+      onPress={() => {
+        if (onPress) {
+          Haptics.selectionAsync().catch(() => {});
+          onPress();
+        }
+      }}
       disabled={!onPress}
-      style={[styles.chip, { backgroundColor: bg }]}
+      scaleTo={0.94}
+      style={[
+        styles.chip,
+        {
+          backgroundColor: bg,
+          borderColor: selected ? bg : theme.borderLight,
+          borderWidth: 1,
+        },
+      ]}
     >
-      <Text style={[styles.chipText, { color: fg }]}>{label}</Text>
-    </TouchableOpacity>
+      <Text style={[styles.chipText, { color: fg }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </PressableScale>
   );
 }
 
@@ -100,7 +121,9 @@ export function Badge({
 }) {
   return (
     <View style={[styles.badge, { backgroundColor: bg }]}>
-      <Text style={[styles.badgeText, { color: fg }]}>{label}</Text>
+      <Text style={[styles.badgeText, { color: fg }]} numberOfLines={1}>
+        {label}
+      </Text>
     </View>
   );
 }
@@ -122,16 +145,19 @@ export function EmptyState({
 }) {
   return (
     <View style={[styles.empty, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-      <Ionicons name={icon} size={32} color={theme.textMuted} />
+      <View style={[styles.emptyIconWrap, { backgroundColor: theme.surfaceAlt }]}>
+        <Ionicons name={icon} size={28} color={theme.textMuted} />
+      </View>
       <Text style={[styles.emptyTitle, { color: theme.text }]}>{title}</Text>
       <Text style={[styles.emptySub, { color: theme.textMuted }]}>{subtitle}</Text>
       {actionLabel && onAction ? (
-        <TouchableOpacity
+        <PressableScale
           onPress={onAction}
+          haptic
           style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
         >
           <Text style={styles.emptyBtnText}>{actionLabel}</Text>
-        </TouchableOpacity>
+        </PressableScale>
       ) : null}
     </View>
   );
@@ -212,15 +238,26 @@ export function PrimaryButton({
           : theme.primary;
   const fg = variant === 'secondary' ? theme.text : '#FFFFFF';
   return (
-    <TouchableOpacity
-      activeOpacity={0.8}
+    <PressableScale
       onPress={onPress}
       disabled={disabled}
-      style={[styles.btn, { backgroundColor: bg, opacity: disabled ? 0.55 : 1 }, style]}
+      haptic
+      scaleTo={0.96}
+      style={[
+        styles.btn,
+        {
+          backgroundColor: bg,
+          borderWidth: variant === 'secondary' ? 1 : 0,
+          borderColor: theme.border,
+        },
+        style,
+      ]}
     >
       {icon ? <Ionicons name={icon} size={17} color={fg} /> : null}
-      <Text style={[styles.btnText, { color: fg }]}>{label}</Text>
-    </TouchableOpacity>
+      <Text style={[styles.btnText, { color: fg }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </PressableScale>
   );
 }
 
@@ -232,27 +269,34 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginBottom: 8,
   },
-  secTitle: { fontSize: 16, fontWeight: '800', letterSpacing: -0.2 },
-  secAction: { fontSize: 13, fontWeight: '700' },
+  secTitle: { fontSize: 15.5, fontWeight: '800', letterSpacing: -0.25 },
+  secAction: { fontSize: 12.5, fontWeight: '700' },
   chip: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 99,
     marginRight: 6,
     marginBottom: 6,
   },
-  chipText: { fontSize: 12, fontWeight: '700' },
-  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10.5, fontWeight: '800' },
+  chipText: { fontSize: 11.8, fontWeight: '700' },
+  badge: { paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 6, alignSelf: 'flex-start' },
+  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.2 },
   empty: {
     borderWidth: 1,
     borderStyle: 'dashed',
     borderRadius: 16,
-    padding: 24,
+    padding: 22,
     alignItems: 'center',
-    marginVertical: 8,
+    marginVertical: 6,
   },
-  emptyTitle: { fontSize: 15, fontWeight: '700', marginTop: 8 },
+  emptyIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '800', marginTop: 10 },
   emptySub: { fontSize: 12.5, textAlign: 'center', marginTop: 4, lineHeight: 18 },
   emptyBtn: { marginTop: 12, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10 },
   emptyBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
@@ -269,9 +313,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingVertical: 11.5,
+    paddingHorizontal: 14,
     borderRadius: 12,
   },
-  btnText: { fontSize: 14, fontWeight: '700' },
+  btnText: { fontSize: 13.5, fontWeight: '700' },
 });
