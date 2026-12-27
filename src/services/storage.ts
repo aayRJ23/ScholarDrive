@@ -78,6 +78,8 @@ export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
     const safeMeta: Partial<SyncState> = {
       lastSyncedAt: meta.lastSyncedAt,
       pendingChanges: meta.pendingChanges ?? 0,
+      authCompleted: meta.authCompleted,
+      redirectUriOverride: meta.redirectUriOverride,
       googleClientIdIos: meta.googleClientIdIos,
       googleClientIdWeb: meta.googleClientIdWeb,
       googleClientIdAndroid: meta.googleClientIdAndroid,
@@ -90,6 +92,7 @@ export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
             expiresAt: meta.account.expiresAt,
             rootFolderId: meta.account.rootFolderId,
             syncFileId: meta.account.syncFileId,
+            driveConnected: meta.account.driveConnected,
           }
         : undefined,
     };

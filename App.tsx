@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthGateScreen } from './src/components/AuthGateScreen';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { GlobalSearchModal } from './src/components/GlobalSearchModal';
 import { PressableScale } from './src/components/Motion';
@@ -131,6 +132,11 @@ function MainShell() {
         </Text>
       </View>
     );
+  }
+
+  // First-time onboarding: Continue with Google (remembers permanently once linked!)
+  if (!sync.authCompleted) {
+    return <AuthGateScreen theme={theme} />;
   }
 
   const renderScreen = () => {

@@ -177,6 +177,7 @@ export interface GoogleAccountInfo {
   expiresAt?: number;
   rootFolderId?: string;
   syncFileId?: string;
+  driveConnected?: boolean; // Separate step: Google Login vs Drive Sync!
 }
 
 export type SyncStatus = 'offline' | 'local_only' | 'syncing' | 'synced' | 'error';
@@ -187,6 +188,8 @@ export interface SyncState {
   lastError?: string;
   pendingChanges: number;
   isOnline: boolean;
+  authCompleted?: boolean; // Persists forever once user logs in or continues offline
+  redirectUriOverride?: string; // Default: https://auth.expo.io/@aayushraj23/scholardrive
   googleClientIdIos?: string;
   googleClientIdWeb?: string;
   googleClientIdAndroid?: string;

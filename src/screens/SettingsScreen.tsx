@@ -35,7 +35,10 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
   const sync = useAppStore((s) => s.sync);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setGoogleClientIds = useAppStore((s) => s.setGoogleClientIds);
+  const setRedirectUriOverride = useAppStore((s) => s.setRedirectUriOverride);
+  const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
+  const switchGoogleAccount = useAppStore((s) => s.switchGoogleAccount);
   const disconnectGoogleAccount = useAppStore((s) => s.disconnectGoogleAccount);
   const syncNow = useAppStore((s) => s.syncNow);
   const exportFullJson = useAppStore((s) => s.exportFullJson);
@@ -46,15 +49,19 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
   const [inst, setInst] = useState(data.settings.institutionLabel);
   const [iosClientId, setIosClientId] = useState(sync.googleClientIdIos || '');
   const [webClientId, setWebClientId] = useState(sync.googleClientIdWeb || '');
+  const [redirectUriInput, setRedirectUriInput] = useState(
+    sync.redirectUriOverride || 'https://auth.expo.io/@aayushraj23/scholardrive'
+  );
+  const [authPurpose, setAuthPurpose] = useState<'login' | 'drive'>('drive');
   const [syncingBtn, setSyncingBtn] = useState(false);
 
-  const redirectUri = AuthSession.makeRedirectUri({ scheme: 'scholardrive' });
-  const activeClientId = Platform.OS === 'ios' ? iosClientId.trim() || webClientId.trim() : webClientId.trim() || iosClientId.trim();
+  const redirectUri = redirectUriInput.trim() || 'https://auth.expo.io/@aayushraj23/scholardrive';
+  const activeClientId = Platform.OS === 'ios' ? webClientId.trim() || iosClientId.trim() : webClientId.trim() || iosClientId.trim();
 
   const [request, response, promptAsync] = AuthSession.useAuthRequest(
     {
       clientId: activeClientId || 'PLACEHOLDER_CLIENT_ID',
-      scopes: GOOGLE_DRIVE_SCOPES,
+      scopes: authPurpose === 'login' ? ['openid', 'profile', 'email'] : GOOGLE_DRIVE_SCOPES,
       responseType: AuthSession.ResponseType.Token,
       redirectUri,
       usePKCE: false,
@@ -66,29 +73,42 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
     if (response?.type === 'success' && response.authentication?.accessToken) {
       const token = response.authentication.accessToken;
       fetchGoogleUserProfile(token)
-        .then((profile) =>
-          connectGoogleAccount({
+        .then((profile) => {
+          const acc = {
             email: profile.email,
             name: profile.name,
             picture: profile.picture,
             accessToken: token,
             expiresAt: Date.now() + (response.authentication?.expiresIn || 3600) * 1000,
-          })
+          };
+          return authPurpose === 'login'
+            ? signInWithGoogleAccount({ ...acc, driveConnected: false })
+            : connectGoogleAccount({ ...acc, driveConnected: true });
+        })
+        .then(() =>
+          showToast(
+            authPurpose === 'login'
+              ? 'Google account linked permanently!'
+              : 'Google Drive connected & synced!'
+          )
         )
-        .then(() => showToast('Google Drive connected & synced!'))
         .catch((err) => showToast(err instanceof Error ? err.message : 'Google sign-in failed.'));
+    } else if (response?.type === 'error') {
+      showToast(response.error?.description || 'OAuth error — check Client ID & Redirect URI.');
     }
-  }, [response, connectGoogleAccount, showToast]);
+  }, [response, authPurpose, signInWithGoogleAccount, connectGoogleAccount, showToast]);
 
-  const handleConnect = async () => {
+  const startOAuth = async (purpose: 'login' | 'drive') => {
     if (!activeClientId) {
       Alert.alert(
         'Paste Google OAuth Client ID',
-        'To connect your personal Google Drive (₹0 forever!), paste your free Google Cloud OAuth Client ID below first. Step-by-step instructions are in GOOGLE_DRIVE_SETUP.md inside the repo.'
+        'Paste your free Google Cloud Web Client ID below first — ScholarDrive remembers it permanently!'
       );
       return;
     }
+    setAuthPurpose(purpose);
     setGoogleClientIds({ ios: iosClientId.trim(), web: webClientId.trim() });
+    setRedirectUriOverride(redirectUri);
     await promptAsync();
   };
 
@@ -134,74 +154,126 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
 
         {sync.account ? (
           <>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>{sync.account.name}</Text>
-            <Text style={{ fontSize: 12, color: theme.textMuted }}>{sync.account.email}</Text>
-            <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginTop: 4 }}>
-              Last synced: {formatRelativeTime(sync.lastSyncedAt)} • Pending changes: {sync.pendingChanges}
-            </Text>
-            {sync.lastError ? (
-              <Text style={{ fontSize: 11.5, color: theme.danger, marginTop: 4 }}>{sync.lastError}</Text>
-            ) : null}
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-              <PrimaryButton
-                theme={theme}
-                label={syncingBtn ? 'Syncing...' : 'Sync Now'}
-                icon="sync"
-                onPress={handleManualSync}
-                disabled={syncingBtn}
-                style={{ flex: 1 }}
-              />
-              <PrimaryButton
-                theme={theme}
-                label="Disconnect"
-                variant="secondary"
-                onPress={disconnectGoogleAccount}
-              />
+            <View style={{ backgroundColor: theme.surfaceAlt, padding: 10, borderRadius: 12, marginBottom: 8 }}>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}>{sync.account.name}</Text>
+              <Text style={{ fontSize: 12, color: theme.textMuted }}>{sync.account.email}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                <Badge
+                  label={sync.account.driveConnected ? 'DRIVE LINKED ✓' : 'ACCOUNT ONLY — DRIVE NOT LINKED'}
+                  bg={sync.account.driveConnected ? theme.successSoft : theme.warningSoft}
+                  fg={sync.account.driveConnected ? theme.success : theme.warning}
+                />
+              </View>
             </View>
+
+            {sync.account.driveConnected ? (
+              <>
+                <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginBottom: 6 }}>
+                  Last synced: {formatRelativeTime(sync.lastSyncedAt)} • Pending changes: {sync.pendingChanges}
+                </Text>
+                {sync.lastError ? (
+                  <Text style={{ fontSize: 11.5, color: theme.danger, marginBottom: 6 }}>{sync.lastError}</Text>
+                ) : null}
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                  <PrimaryButton
+                    theme={theme}
+                    label={syncingBtn ? 'Syncing...' : 'Sync Now'}
+                    icon="sync"
+                    onPress={handleManualSync}
+                    disabled={syncingBtn}
+                    style={{ flex: 1 }}
+                  />
+                  <PrimaryButton
+                    theme={theme}
+                    label="Unlink Drive"
+                    variant="secondary"
+                    onPress={disconnectGoogleAccount}
+                  />
+                </View>
+              </>
+            ) : (
+              <PrimaryButton
+                theme={theme}
+                label="Connect Google Drive (5TB Sync)"
+                icon="cloud-upload-outline"
+                onPress={() => startOAuth('drive')}
+                disabled={!request && !!activeClientId}
+                style={{ marginBottom: 8 }}
+              />
+            )}
+
+            <PrimaryButton
+              theme={theme}
+              label="Switch Google Account"
+              icon="swap-horizontal-outline"
+              variant="secondary"
+              onPress={() =>
+                Alert.alert(
+                  'Switch Google Account?',
+                  'Your local notes & timetable stay safe on this device. You can sign in with a different Google ID anytime.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Switch Account', onPress: () => switchGoogleAccount() },
+                  ]
+                )
+              }
+            />
           </>
         ) : (
           <>
             <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 8, lineHeight: 17 }}>
-              Zero server cost! Uses least-privilege <Text style={{ fontWeight: '800' }}>drive.file</Text> scope so ScholarDrive only sees its own folder (<Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>).
+              Zero server cost! Uses least-privilege <Text style={{ fontWeight: '800' }}>drive.file</Text> scope so ScholarDrive only sees <Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>.
             </Text>
             <LabeledInput
               theme={theme}
-              label="Google iOS Client ID (optional for Expo Go)"
-              value={iosClientId}
-              onChangeText={setIosClientId}
-              autoCapitalize="none"
-              placeholder="xxxx.apps.googleusercontent.com"
-            />
-            <LabeledInput
-              theme={theme}
-              label="Google Web Client ID (recommended for Expo Go)"
+              label="Google Web Client ID (Expo Go)"
               value={webClientId}
               onChangeText={setWebClientId}
               autoCapitalize="none"
               placeholder="xxxx.apps.googleusercontent.com"
             />
-            <View style={{ backgroundColor: theme.surfaceAlt, padding: 9, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text selectable style={{ flex: 1, fontSize: 10.5, color: theme.textSecondary }}>
-                Redirect URI: {redirectUri}
+            <LabeledInput
+              theme={theme}
+              label="Redirect URI"
+              value={redirectUriInput}
+              onChangeText={setRedirectUriInput}
+              autoCapitalize="none"
+              placeholder="https://auth.expo.io/@aayushraj23/scholardrive"
+            />
+            <View style={{ backgroundColor: theme.surfaceAlt, padding: 8, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 10.5, color: theme.textSecondary }}>
+                {redirectUri}
               </Text>
               <PrimaryButton
                 theme={theme}
                 label="Copy"
                 variant="secondary"
-                style={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                style={{ paddingVertical: 5, paddingHorizontal: 10 }}
                 onPress={async () => {
                   await Clipboard.setStringAsync(redirectUri);
                   showToast('Redirect URI copied!');
                 }}
               />
             </View>
-            <PrimaryButton
-              theme={theme}
-              label="Connect Google Drive"
-              icon="cloud-upload-outline"
-              onPress={handleConnect}
-              disabled={!request && !!activeClientId}
-            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <PrimaryButton
+                theme={theme}
+                label="Continue with Google"
+                icon="logo-google"
+                variant="secondary"
+                onPress={() => startOAuth('login')}
+                disabled={!request && !!activeClientId}
+                style={{ flex: 1 }}
+              />
+              <PrimaryButton
+                theme={theme}
+                label="Connect Drive"
+                icon="cloud-upload-outline"
+                onPress={() => startOAuth('drive')}
+                disabled={!request && !!activeClientId}
+                style={{ flex: 1 }}
+              />
+            </View>
           </>
         )}
       </Card>

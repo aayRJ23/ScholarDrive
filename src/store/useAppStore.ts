@@ -54,9 +54,13 @@ interface AppStore {
   hydrate: () => Promise<void>;
   setOnline: (online: boolean) => void;
 
-  // Sync & Google Drive
+  // Sync & Google Auth (Two-step: Login once -> Connect Drive -> Switch anytime)
   setGoogleClientIds: (ids: { ios?: string; web?: string; android?: string }) => void;
+  setRedirectUriOverride: (uri: string) => void;
+  completeOfflineOnboarding: () => Promise<void>;
+  signInWithGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
   connectGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
+  switchGoogleAccount: () => Promise<void>;
   disconnectGoogleAccount: () => Promise<void>;
   syncNow: (reason?: string) => Promise<{ ok: boolean; message: string }>;
 
@@ -122,7 +126,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       updatedAt: new Date().toISOString(),
     };
     const nextPending = get().sync.pendingChanges + 1;
-    const isConnected = !!get().sync.account;
+    const isConnected = Boolean(get().sync.account?.driveConnected);
     const isOnline = get().sync.isOnline;
 
     set((s) => ({
@@ -156,6 +160,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       status: 'local_only',
       pendingChanges: 0,
       isOnline: true,
+      authCompleted: false,
+      redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
     },
 
     setActiveTab: (activeTab) => set({ activeTab }),
@@ -168,7 +174,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         loadPersistedData(),
         loadSyncMeta(),
       ]);
-      const hasAccount = !!syncMeta.account;
+      const hasDrive = Boolean(syncMeta.account?.driveConnected);
       set((s) => ({
         hydrated: true,
         data,
@@ -176,8 +182,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         sync: {
           ...s.sync,
           ...syncMeta,
+          authCompleted: syncMeta.authCompleted ?? Boolean(syncMeta.account),
+          redirectUriOverride:
+            syncMeta.redirectUriOverride || 'https://auth.expo.io/@aayushraj23/scholardrive',
           pendingChanges: syncMeta.pendingChanges ?? 0,
-          status: !s.sync.isOnline ? 'offline' : hasAccount ? 'synced' : 'local_only',
+          status: !s.sync.isOnline ? 'offline' : hasDrive ? 'synced' : 'local_only',
         },
       }));
     },
@@ -190,7 +199,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           isOnline,
           status: !isOnline
             ? 'offline'
-            : s.sync.account
+            : s.sync.account?.driveConnected
               ? s.sync.pendingChanges > 0
                 ? 'syncing'
                 : 'synced'
@@ -198,7 +207,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         },
       }));
       // Automatically flush queued offline changes once internet returns!
-      if (!prev && isOnline && get().sync.account && get().sync.pendingChanges > 0) {
+      if (!prev && isOnline && get().sync.account?.driveConnected && get().sync.pendingChanges > 0) {
         get().syncNow('reconnect').catch(() => {});
       }
     },
@@ -216,32 +225,89 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
     },
 
-    connectGoogleAccount: async (account) => {
+    setRedirectUriOverride: (redirectUriOverride) => {
+      set((s) => {
+        const updated: SyncState = { ...s.sync, redirectUriOverride: redirectUriOverride.trim() };
+        saveSyncMeta(updated).catch(() => {});
+        return { sync: updated };
+      });
+    },
+
+    completeOfflineOnboarding: async () => {
+      set((s) => ({ sync: { ...s.sync, authCompleted: true } }));
+      await saveSyncMeta(get().sync);
+    },
+
+    signInWithGoogleAccount: async (account) => {
+      const prev = get().sync.account;
+      const keepDrive = prev && prev.email === account.email ? Boolean(prev.driveConnected) : false;
       set((s) => ({
         sync: {
           ...s.sync,
-          account,
+          authCompleted: true,
+          account: {
+            ...account,
+            rootFolderId: prev && prev.email === account.email ? prev.rootFolderId : account.rootFolderId,
+            syncFileId: prev && prev.email === account.email ? prev.syncFileId : account.syncFileId,
+            driveConnected: keepDrive || Boolean(account.driveConnected),
+          },
+          lastError: undefined,
+          status: !s.sync.isOnline ? 'offline' : keepDrive ? 'synced' : 'local_only',
+        },
+      }));
+      // Auto-fill display name from Google profile if still default
+      if (get().data.settings.userName === 'Scholar' && account.name) {
+        get().updateSettings({ userName: account.name.split(' ')[0] });
+      }
+      await saveSyncMeta(get().sync);
+    },
+
+    connectGoogleAccount: async (account) => {
+      const connectedAccount: GoogleAccountInfo = { ...account, driveConnected: true };
+      set((s) => ({
+        sync: {
+          ...s.sync,
+          authCompleted: true,
+          account: connectedAccount,
           status: s.sync.isOnline ? 'syncing' : 'offline',
           lastError: undefined,
         },
       }));
+      if (get().data.settings.userName === 'Scholar' && account.name) {
+        get().updateSettings({ userName: account.name.split(' ')[0] });
+      }
       await saveSyncMeta(get().sync);
       if (get().sync.isOnline) {
         await get().syncNow('connect');
       }
     },
 
-    disconnectGoogleAccount: async () => {
+    switchGoogleAccount: async () => {
       set((s) => ({
         sync: {
           ...s.sync,
+          authCompleted: false,
           account: undefined,
           status: s.sync.isOnline ? 'local_only' : 'offline',
           lastError: undefined,
         },
       }));
       await saveSyncMeta(get().sync);
-      get().showToast('Disconnected Google Drive. Local data is still safe.');
+    },
+
+    disconnectGoogleAccount: async () => {
+      set((s) => ({
+        sync: {
+          ...s.sync,
+          account: s.sync.account
+            ? { ...s.sync.account, driveConnected: false, syncFileId: undefined, rootFolderId: undefined }
+            : undefined,
+          status: s.sync.isOnline ? 'local_only' : 'offline',
+          lastError: undefined,
+        },
+      }));
+      await saveSyncMeta(get().sync);
+      get().showToast('Google Drive disconnected. Your Google login & local data stay safe.');
     },
 
     syncNow: async () => {
@@ -250,9 +316,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         set((s) => ({ sync: { ...s.sync, status: 'offline' } }));
         return { ok: false, message: 'No internet — changes queued locally.' };
       }
-      if (!sync.account) {
+      if (!sync.account || !sync.account.driveConnected) {
         set((s) => ({ sync: { ...s.sync, status: 'local_only' } }));
-        return { ok: false, message: 'Connect Google Drive in Settings to sync.' };
+        return { ok: false, message: 'Tap "Connect Google Drive" to enable cloud sync.' };
       }
 
       set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));

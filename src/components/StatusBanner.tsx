@@ -32,16 +32,21 @@ export function StatusBanner({ theme, sync, onPress }: Props) {
     fg = theme.danger;
     icon = 'alert-circle-outline';
     text = `Sync issue — tap to fix (${sync.pendingChanges} queued locally)`;
-  } else if (sync.status === 'synced' && sync.account) {
+  } else if (sync.status === 'synced' && sync.account?.driveConnected) {
     bg = theme.successSoft;
     fg = theme.success;
     icon = 'cloud-done-outline';
     text = `Drive synced • ${formatRelativeTime(sync.lastSyncedAt)}`;
+  } else if (sync.account && !sync.account.driveConnected) {
+    bg = theme.primarySoft;
+    fg = theme.primary;
+    icon = 'logo-google';
+    text = `${sync.account.email} • Tap to link Google Drive`;
   } else {
     bg = theme.primarySoft;
     fg = theme.primary;
     icon = 'phone-portrait-outline';
-    text = 'Saved locally • Connect Google Drive in Settings';
+    text = 'Saved locally • Sign in / Connect Drive';
   }
 
   return (
