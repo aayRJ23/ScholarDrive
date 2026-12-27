@@ -1,0 +1,658 @@
+import { create } from 'zustand';
+import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
+import {
+  createConflictBackupOnDrive,
+  downloadSyncDataFromDrive,
+  mergePersistedData,
+  uploadSyncDataToDrive,
+} from '../services/googleDrive';
+import { cancelNotification, scheduleReminderNotification } from '../services/notifications';
+import {
+  clearAllLocalData,
+  loadPersistedData,
+  loadSyncMeta,
+  savePersistedData,
+  saveSyncMeta,
+} from '../services/storage';
+import {
+  AppSettings,
+  AttendanceRecord,
+  AttendanceStatus,
+  CalendarEvent,
+  GoogleAccountInfo,
+  Homework,
+  NoteItem,
+  PersistedData,
+  Reminder,
+  SeedAcademicBundle,
+  Subject,
+  SyncState,
+  TabKey,
+  TimerSession,
+  VaultDoc,
+  VoiceMemo,
+} from '../types/models';
+import { createId, safeJsonParse } from '../utils/id';
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface AppStore {
+  hydrated: boolean;
+  activeTab: TabKey;
+  vaultUnlocked: boolean;
+  toastMessage: string | null;
+  data: PersistedData;
+  sync: SyncState;
+
+  // Navigation & UI
+  setActiveTab: (tab: TabKey) => void;
+  setVaultUnlocked: (unlocked: boolean) => void;
+  showToast: (msg: string) => void;
+  clearToast: () => void;
+
+  // Lifecycle & connectivity
+  hydrate: () => Promise<void>;
+  setOnline: (online: boolean) => void;
+
+  // Sync & Google Drive
+  setGoogleClientIds: (ids: { ios?: string; web?: string; android?: string }) => void;
+  connectGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
+  disconnectGoogleAccount: () => Promise<void>;
+  syncNow: (reason?: string) => Promise<{ ok: boolean; message: string }>;
+
+  // Settings
+  updateSettings: (patch: Partial<AppSettings>) => void;
+
+  // Subjects
+  addSubject: (s: Omit<Subject, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  updateSubject: (id: string, patch: Partial<Subject>) => void;
+  deleteSubject: (id: string) => void;
+
+  // Attendance
+  markAttendance: (subjectId: string, date: string, status: AttendanceStatus, slotId?: string, note?: string) => void;
+  deleteAttendance: (id: string) => void;
+
+  // Homework
+  addHomework: (h: Omit<Homework, 'id' | 'createdAt' | 'updatedAt' | 'completed'>) => void;
+  updateHomework: (id: string, patch: Partial<Homework>) => void;
+  toggleHomework: (id: string) => void;
+  deleteHomework: (id: string) => void;
+
+  // Reminders
+  addReminder: (r: Omit<Reminder, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateReminder: (id: string, patch: Partial<Reminder>) => Promise<void>;
+  toggleReminderEnabled: (id: string) => Promise<void>;
+  toggleReminderCompletedDate: (id: string, dateKey: string) => void;
+  deleteReminder: (id: string) => Promise<void>;
+
+  // Calendar Events / Holidays
+  addCalendarEvent: (e: Omit<CalendarEvent, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  updateCalendarEvent: (id: string, patch: Partial<CalendarEvent>) => void;
+  deleteCalendarEvent: (id: string) => void;
+
+  // Notes
+  addNote: (n: Omit<NoteItem, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  updateNote: (id: string, patch: Partial<NoteItem>) => void;
+  deleteNote: (id: string) => void;
+
+  // Voice Memos
+  addVoiceMemo: (v: Omit<VoiceMemo, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  updateVoiceMemo: (id: string, patch: Partial<VoiceMemo>) => void;
+  deleteVoiceMemo: (id: string) => void;
+
+  // Encrypted Vault
+  addVaultDoc: (d: Omit<VaultDoc, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  updateVaultDoc: (id: string, patch: Partial<VaultDoc>) => void;
+  deleteVaultDoc: (id: string) => void;
+
+  // Timer Sessions
+  logTimerSession: (s: Omit<TimerSession, 'id' | 'completedAt'>) => void;
+
+  // Import / Export / Reset
+  importAcademicBundle: (rawJson: string) => { ok: boolean; summary: string };
+  exportFullJson: () => string;
+  resetAllData: () => Promise<void>;
+}
+
+export const useAppStore = create<AppStore>((set, get) => {
+  const commit = (updater: (prev: PersistedData) => PersistedData) => {
+    const prev = get().data;
+    const next: PersistedData = {
+      ...updater(prev),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextPending = get().sync.pendingChanges + 1;
+    const isConnected = !!get().sync.account;
+    const isOnline = get().sync.isOnline;
+
+    set((s) => ({
+      data: next,
+      sync: {
+        ...s.sync,
+        pendingChanges: nextPending,
+        status: !isOnline ? 'offline' : isConnected ? s.sync.status : 'local_only',
+      },
+    }));
+
+    savePersistedData(next).catch(() => {});
+    saveSyncMeta({ ...get().sync, pendingChanges: nextPending }).catch(() => {});
+
+    // Debounced auto-sync when online + connected to Google Drive
+    if (isConnected && isOnline) {
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        get().syncNow('auto').catch(() => {});
+      }, 2500);
+    }
+  };
+
+  return {
+    hydrated: false,
+    activeTab: 'today',
+    vaultUnlocked: false,
+    toastMessage: null,
+    data: buildDefaultData(),
+    sync: {
+      status: 'local_only',
+      pendingChanges: 0,
+      isOnline: true,
+    },
+
+    setActiveTab: (activeTab) => set({ activeTab }),
+    setVaultUnlocked: (vaultUnlocked) => set({ vaultUnlocked }),
+    showToast: (msg) => set({ toastMessage: msg }),
+    clearToast: () => set({ toastMessage: null }),
+
+    hydrate: async () => {
+      const [{ data, recoveredFromBackup }, syncMeta] = await Promise.all([
+        loadPersistedData(),
+        loadSyncMeta(),
+      ]);
+      const hasAccount = !!syncMeta.account;
+      set((s) => ({
+        hydrated: true,
+        data,
+        toastMessage: recoveredFromBackup ? 'Recovered local data from shadow backup.' : s.toastMessage,
+        sync: {
+          ...s.sync,
+          ...syncMeta,
+          pendingChanges: syncMeta.pendingChanges ?? 0,
+          status: !s.sync.isOnline ? 'offline' : hasAccount ? 'synced' : 'local_only',
+        },
+      }));
+    },
+
+    setOnline: (isOnline) => {
+      const prev = get().sync.isOnline;
+      set((s) => ({
+        sync: {
+          ...s.sync,
+          isOnline,
+          status: !isOnline
+            ? 'offline'
+            : s.sync.account
+              ? s.sync.pendingChanges > 0
+                ? 'syncing'
+                : 'synced'
+              : 'local_only',
+        },
+      }));
+      // Automatically flush queued offline changes once internet returns!
+      if (!prev && isOnline && get().sync.account && get().sync.pendingChanges > 0) {
+        get().syncNow('reconnect').catch(() => {});
+      }
+    },
+
+    setGoogleClientIds: (ids) => {
+      set((s) => {
+        const updated: SyncState = {
+          ...s.sync,
+          googleClientIdIos: ids.ios ?? s.sync.googleClientIdIos,
+          googleClientIdWeb: ids.web ?? s.sync.googleClientIdWeb,
+          googleClientIdAndroid: ids.android ?? s.sync.googleClientIdAndroid,
+        };
+        saveSyncMeta(updated).catch(() => {});
+        return { sync: updated };
+      });
+    },
+
+    connectGoogleAccount: async (account) => {
+      set((s) => ({
+        sync: {
+          ...s.sync,
+          account,
+          status: s.sync.isOnline ? 'syncing' : 'offline',
+          lastError: undefined,
+        },
+      }));
+      await saveSyncMeta(get().sync);
+      if (get().sync.isOnline) {
+        await get().syncNow('connect');
+      }
+    },
+
+    disconnectGoogleAccount: async () => {
+      set((s) => ({
+        sync: {
+          ...s.sync,
+          account: undefined,
+          status: s.sync.isOnline ? 'local_only' : 'offline',
+          lastError: undefined,
+        },
+      }));
+      await saveSyncMeta(get().sync);
+      get().showToast('Disconnected Google Drive. Local data is still safe.');
+    },
+
+    syncNow: async () => {
+      const { sync, data } = get();
+      if (!sync.isOnline) {
+        set((s) => ({ sync: { ...s.sync, status: 'offline' } }));
+        return { ok: false, message: 'No internet — changes queued locally.' };
+      }
+      if (!sync.account) {
+        set((s) => ({ sync: { ...s.sync, status: 'local_only' } }));
+        return { ok: false, message: 'Connect Google Drive in Settings to sync.' };
+      }
+
+      set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));
+      try {
+        const remoteRes = await downloadSyncDataFromDrive(sync.account);
+        let finalData = data;
+        let backupNote = '';
+
+        if (remoteRes.data) {
+          const { merged, hadConflict } = mergePersistedData(data, remoteRes.data);
+          if (hadConflict) {
+            // Save safety conflict snapshot to Drive before writing merged version!
+            await createConflictBackupOnDrive(
+              { ...sync.account, rootFolderId: remoteRes.rootFolderId },
+              data
+            ).catch(() => {});
+            backupNote = ' (Merged multi-device changes + saved conflict backup)';
+          }
+          finalData = merged;
+          await savePersistedData(finalData);
+        }
+
+        const uploadRes = await uploadSyncDataToDrive(
+          {
+            ...sync.account,
+            rootFolderId: remoteRes.rootFolderId,
+            syncFileId: remoteRes.syncFileId,
+          },
+          finalData
+        );
+
+        const nowIso = new Date().toISOString();
+        const updatedSync: SyncState = {
+          ...get().sync,
+          status: 'synced',
+          lastSyncedAt: nowIso,
+          lastError: undefined,
+          pendingChanges: 0,
+          account: {
+            ...sync.account,
+            rootFolderId: uploadRes.rootFolderId,
+            syncFileId: uploadRes.syncFileId,
+          },
+        };
+        set({ data: finalData, sync: updatedSync });
+        await saveSyncMeta(updatedSync);
+        return { ok: true, message: `Synced to Google Drive${backupNote}.` };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sync failed';
+        const friendly =
+          msg === 'GOOGLE_TOKEN_EXPIRED'
+            ? 'Google session expired — reconnect in Settings.'
+            : msg;
+        set((s) => ({
+          sync: { ...s.sync, status: 'error', lastError: friendly },
+        }));
+        return { ok: false, message: friendly };
+      }
+    },
+
+    updateSettings: (patch) =>
+      commit((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...patch },
+      })),
+
+    // Subjects
+    addSubject: (s) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          subjects: [...prev.subjects, { ...s, id: createId('sub'), createdAt: now, updatedAt: now }],
+        };
+      }),
+    updateSubject: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        subjects: prev.subjects.map((s) =>
+          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
+        ),
+      })),
+    deleteSubject: (id) =>
+      commit((prev) => ({
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== id),
+        attendance: prev.attendance.filter((a) => a.subjectId !== id),
+      })),
+
+    // Attendance
+    markAttendance: (subjectId, date, status, slotId, note) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        const existingIdx = prev.attendance.findIndex(
+          (a) => a.subjectId === subjectId && a.date === date && (a.slotId || '') === (slotId || '')
+        );
+        const nextList = [...prev.attendance];
+        if (existingIdx >= 0) {
+          nextList[existingIdx] = { ...nextList[existingIdx], status, note, updatedAt: now };
+        } else {
+          nextList.push({ id: createId('att'), subjectId, date, slotId, status, note, updatedAt: now });
+        }
+        return { ...prev, attendance: nextList };
+      }),
+    deleteAttendance: (id) =>
+      commit((prev) => ({
+        ...prev,
+        attendance: prev.attendance.filter((a) => a.id !== id),
+      })),
+
+    // Homework
+    addHomework: (h) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          homework: [
+            { ...h, id: createId('hw'), completed: false, createdAt: now, updatedAt: now },
+            ...prev.homework,
+          ],
+        };
+      }),
+    updateHomework: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        homework: prev.homework.map((h) =>
+          h.id === id ? { ...h, ...patch, updatedAt: new Date().toISOString() } : h
+        ),
+      })),
+    toggleHomework: (id) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          homework: prev.homework.map((h) =>
+            h.id === id
+              ? {
+                  ...h,
+                  completed: !h.completed,
+                  completedAt: !h.completed ? now : undefined,
+                  updatedAt: now,
+                }
+              : h
+          ),
+        };
+      }),
+    deleteHomework: (id) =>
+      commit((prev) => ({
+        ...prev,
+        homework: prev.homework.filter((h) => h.id !== id),
+      })),
+
+    // Reminders
+    addReminder: async (r) => {
+      const now = new Date().toISOString();
+      const item: Reminder = { ...r, id: createId('rem'), createdAt: now, updatedAt: now };
+      const nid = await scheduleReminderNotification(item);
+      if (nid) item.notificationId = nid;
+      commit((prev) => ({ ...prev, reminders: [item, ...prev.reminders] }));
+    },
+    updateReminder: async (id, patch) => {
+      const existing = get().data.reminders.find((r) => r.id === id);
+      if (!existing) return;
+      await cancelNotification(existing.notificationId);
+      const updated: Reminder = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      updated.notificationId = updated.enabled ? await scheduleReminderNotification(updated) : undefined;
+      commit((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => (r.id === id ? updated : r)),
+      }));
+    },
+    toggleReminderEnabled: async (id) => {
+      const existing = get().data.reminders.find((r) => r.id === id);
+      if (!existing) return;
+      await get().updateReminder(id, { enabled: !existing.enabled });
+    },
+    toggleReminderCompletedDate: (id, dateKey) =>
+      commit((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => {
+          if (r.id !== id) return r;
+          const setDates = new Set(r.completedDates || []);
+          if (setDates.has(dateKey)) setDates.delete(dateKey);
+          else setDates.add(dateKey);
+          return { ...r, completedDates: Array.from(setDates), updatedAt: new Date().toISOString() };
+        }),
+      })),
+    deleteReminder: async (id) => {
+      const existing = get().data.reminders.find((r) => r.id === id);
+      if (existing) await cancelNotification(existing.notificationId);
+      commit((prev) => ({
+        ...prev,
+        reminders: prev.reminders.filter((r) => r.id !== id),
+      }));
+    },
+
+    // Calendar Events
+    addCalendarEvent: (e) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          calendarEvents: [...prev.calendarEvents, { ...e, id: createId('ev'), createdAt: now, updatedAt: now }],
+        };
+      }),
+    updateCalendarEvent: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        calendarEvents: prev.calendarEvents.map((e) =>
+          e.id === id ? { ...e, ...patch, updatedAt: new Date().toISOString() } : e
+        ),
+      })),
+    deleteCalendarEvent: (id) =>
+      commit((prev) => ({
+        ...prev,
+        calendarEvents: prev.calendarEvents.filter((e) => e.id !== id),
+      })),
+
+    // Notes
+    addNote: (n) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          notes: [{ ...n, id: createId('note'), createdAt: now, updatedAt: now }, ...prev.notes],
+        };
+      }),
+    updateNote: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) =>
+          n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n
+        ),
+      })),
+    deleteNote: (id) =>
+      commit((prev) => ({
+        ...prev,
+        notes: prev.notes.filter((n) => n.id !== id),
+      })),
+
+    // Voice Memos
+    addVoiceMemo: (v) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          voiceMemos: [{ ...v, id: createId('vm'), createdAt: now, updatedAt: now }, ...prev.voiceMemos],
+        };
+      }),
+    updateVoiceMemo: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        voiceMemos: prev.voiceMemos.map((v) =>
+          v.id === id ? { ...v, ...patch, updatedAt: new Date().toISOString() } : v
+        ),
+      })),
+    deleteVoiceMemo: (id) =>
+      commit((prev) => ({
+        ...prev,
+        voiceMemos: prev.voiceMemos.filter((v) => v.id !== id),
+      })),
+
+    // Vault Docs
+    addVaultDoc: (d) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          vaultDocs: [{ ...d, id: createId('doc'), createdAt: now, updatedAt: now }, ...prev.vaultDocs],
+        };
+      }),
+    updateVaultDoc: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        vaultDocs: prev.vaultDocs.map((d) =>
+          d.id === id ? { ...d, ...patch, updatedAt: new Date().toISOString() } : d
+        ),
+      })),
+    deleteVaultDoc: (id) =>
+      commit((prev) => ({
+        ...prev,
+        vaultDocs: prev.vaultDocs.filter((d) => d.id !== id),
+      })),
+
+    // Timer Sessions
+    logTimerSession: (s) =>
+      commit((prev) => ({
+        ...prev,
+        timerSessions: [
+          { ...s, id: createId('ts'), completedAt: new Date().toISOString() },
+          ...prev.timerSessions,
+        ].slice(0, 300),
+      })),
+
+    // Bulk JSON import (for academic calendar, holidays, subjects, reminders)
+    importAcademicBundle: (rawJson) => {
+      const parsed = safeJsonParse<SeedAcademicBundle | PersistedData | null>(rawJson, null);
+      if (!parsed || typeof parsed !== 'object') {
+        return { ok: false, summary: 'Invalid JSON format.' };
+      }
+      const now = new Date().toISOString();
+      let subAdded = 0;
+      let evAdded = 0;
+      let remAdded = 0;
+      let hwAdded = 0;
+
+      commit((prev) => {
+        const subMap = new Map(prev.subjects.map((x) => [x.id, x]));
+        for (const s of parsed.subjects || []) {
+          const id = s.id || createId('sub');
+          subMap.set(id, {
+            ...s,
+            id,
+            credits: s.credits ?? 3,
+            color: s.color || '#0F4C81',
+            targetAttendance: s.targetAttendance ?? prev.settings.defaultTargetAttendance,
+            dailyStudyTargetMins: s.dailyStudyTargetMins ?? 45,
+            schedule: s.schedule || [],
+            instructor: s.instructor || '',
+            createdAt: s.createdAt || now,
+            updatedAt: now,
+          });
+          subAdded++;
+        }
+
+        const evMap = new Map(prev.calendarEvents.map((x) => [x.id, x]));
+        for (const e of parsed.calendarEvents || []) {
+          if (!e.title || !e.date) continue;
+          const id = e.id || createId('ev');
+          evMap.set(id, {
+            ...e,
+            id,
+            type: e.type || 'academic',
+            createdAt: e.createdAt || now,
+            updatedAt: now,
+          });
+          evAdded++;
+        }
+
+        const remMap = new Map(prev.reminders.map((x) => [x.id, x]));
+        for (const r of parsed.reminders || []) {
+          if (!r.title || !r.time) continue;
+          const id = r.id || createId('rem');
+          remMap.set(id, {
+            ...r,
+            id,
+            category: r.category || 'custom',
+            repeat: r.repeat || 'none',
+            sound: r.sound || prev.settings.defaultAlarmSound,
+            enabled: r.enabled ?? true,
+            createdAt: r.createdAt || now,
+            updatedAt: now,
+          });
+          remAdded++;
+        }
+
+        const hwMap = new Map(prev.homework.map((x) => [x.id, x]));
+        for (const h of parsed.homework || []) {
+          if (!h.title || !h.dueDate) continue;
+          const id = h.id || createId('hw');
+          hwMap.set(id, {
+            ...h,
+            id,
+            priority: h.priority || 'medium',
+            category: h.category || 'homework',
+            completed: h.completed ?? false,
+            createdAt: h.createdAt || now,
+            updatedAt: now,
+          });
+          hwAdded++;
+        }
+
+        return {
+          ...prev,
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          subjects: Array.from(subMap.values()),
+          calendarEvents: Array.from(evMap.values()),
+          reminders: Array.from(remMap.values()),
+          homework: Array.from(hwMap.values()),
+        };
+      });
+
+      return {
+        ok: true,
+        summary: `Imported ${subAdded} subjects, ${evAdded} calendar events/holidays, ${remAdded} reminders, ${hwAdded} tasks.`,
+      };
+    },
+
+    exportFullJson: () => JSON.stringify(get().data, null, 2),
+
+    resetAllData: async () => {
+      await clearAllLocalData();
+      const fresh = buildDefaultData();
+      await savePersistedData(fresh);
+      set((s) => ({
+        data: fresh,
+        vaultUnlocked: false,
+        sync: { ...s.sync, pendingChanges: 0 },
+      }));
+      get().showToast('Reset complete. Fresh starter template loaded.');
+    },
+  };
+});

@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "title": "Sample Academic Calendar & Holidays Bundle",
+    "institution": "Generalized Template (Replace with IITG or any institute schedule)",
+    "term": "2026-27",
+    "updatedAt": "2026-12-28T00:00:00.000Z"
+  },
+  "subjects": [],
+  "calendarEvents": [
+    {
+      "id": "cal_sample_midsem",
+      "title": "Mid-Semester Examinations (Sample)",
+      "date": "2027-02-22",
+      "endDate": "2027-02-27",
+      "type": "exam",
+      "description": "Replace with exact official academic calendar dates."
+    },
+    {
+      "id": "cal_sample_republic",
+      "title": "Republic Day",
+      "date": "2027-01-26",
+      "type": "holiday",
+      "description": "National Holiday"
+    },
+    {
+      "id": "cal_sample_holi",
+      "title": "Holi",
+      "date": "2027-03-22",
+      "type": "holiday",
+      "description": "Verify exact institute holiday list date."
+    }
+  ],
+  "reminders": [
+    {
+      "id": "rem_sample_ta",
+      "title": "TA Biometric Check-in",
+      "category": "biometric",
+      "time": "09:30",
+      "repeat": "weekdays",
+      "sound": "urgent_alarm",
+      "enabled": true
+    }
+  ],
+  "homework": []
+}

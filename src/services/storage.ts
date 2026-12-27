@@ -1,0 +1,104 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
+import { PersistedData, SyncState } from '../types/models';
+import { safeJsonParse } from '../utils/id';
+
+const DATA_KEY = '@scholardrive/data_v1';
+const BACKUP_KEY = '@scholardrive/data_backup_v1';
+const SYNC_META_KEY = '@scholardrive/sync_meta_v1';
+
+export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
+  const defaults = buildDefaultData();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : defaults.updatedAt,
+    settings: {
+      ...defaults.settings,
+      ...(raw.settings || {}),
+    },
+    subjects: Array.isArray(raw.subjects) ? raw.subjects : defaults.subjects,
+    attendance: Array.isArray(raw.attendance) ? raw.attendance : defaults.attendance,
+    homework: Array.isArray(raw.homework) ? raw.homework : defaults.homework,
+    reminders: Array.isArray(raw.reminders) ? raw.reminders : defaults.reminders,
+    calendarEvents: Array.isArray(raw.calendarEvents) ? raw.calendarEvents : defaults.calendarEvents,
+    notes: Array.isArray(raw.notes) ? raw.notes : defaults.notes,
+    voiceMemos: Array.isArray(raw.voiceMemos) ? raw.voiceMemos : defaults.voiceMemos,
+    vaultDocs: Array.isArray(raw.vaultDocs) ? raw.vaultDocs : defaults.vaultDocs,
+    timerSessions: Array.isArray(raw.timerSessions) ? raw.timerSessions : defaults.timerSessions,
+  };
+}
+
+export async function loadPersistedData(): Promise<{ data: PersistedData; recoveredFromBackup: boolean }> {
+  try {
+    const raw = await AsyncStorage.getItem(DATA_KEY);
+    if (raw) {
+      const parsed = safeJsonParse<Partial<PersistedData> | null>(raw, null);
+      if (parsed) {
+        return { data: migrateData(parsed), recoveredFromBackup: false };
+      }
+      // Attempt corruption recovery from last known good backup
+      const backupRaw = await AsyncStorage.getItem(BACKUP_KEY);
+      const backupParsed = safeJsonParse<Partial<PersistedData> | null>(backupRaw, null);
+      if (backupParsed) {
+        return { data: migrateData(backupParsed), recoveredFromBackup: true };
+      }
+    }
+    const fresh = buildDefaultData();
+    await savePersistedData(fresh);
+    return { data: fresh, recoveredFromBackup: false };
+  } catch {
+    return { data: buildDefaultData(), recoveredFromBackup: false };
+  }
+}
+
+export async function savePersistedData(data: PersistedData): Promise<void> {
+  const serialized = JSON.stringify(data);
+  await AsyncStorage.setItem(DATA_KEY, serialized);
+  // Keep a shadow backup for corruption safety
+  try {
+    await AsyncStorage.setItem(BACKUP_KEY, serialized);
+  } catch {
+    // Non-fatal if shadow backup fails on constrained disk
+  }
+}
+
+export async function loadSyncMeta(): Promise<Partial<SyncState>> {
+  try {
+    const raw = await AsyncStorage.getItem(SYNC_META_KEY);
+    return safeJsonParse<Partial<SyncState>>(raw, {});
+  } catch {
+    return {};
+  }
+}
+
+export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
+  try {
+    const safeMeta: Partial<SyncState> = {
+      lastSyncedAt: meta.lastSyncedAt,
+      pendingChanges: meta.pendingChanges ?? 0,
+      googleClientIdIos: meta.googleClientIdIos,
+      googleClientIdWeb: meta.googleClientIdWeb,
+      googleClientIdAndroid: meta.googleClientIdAndroid,
+      account: meta.account
+        ? {
+            email: meta.account.email,
+            name: meta.account.name,
+            picture: meta.account.picture,
+            accessToken: meta.account.accessToken,
+            expiresAt: meta.account.expiresAt,
+            rootFolderId: meta.account.rootFolderId,
+            syncFileId: meta.account.syncFileId,
+          }
+        : undefined,
+    };
+    await AsyncStorage.setItem(SYNC_META_KEY, JSON.stringify(safeMeta));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function clearAllLocalData(): Promise<void> {
+  await AsyncStorage.multiRemove([DATA_KEY, BACKUP_KEY]);
+}

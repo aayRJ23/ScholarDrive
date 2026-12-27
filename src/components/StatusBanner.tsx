@@ -1,0 +1,73 @@
+import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppTheme } from '../theme/theme';
+import { SyncState } from '../types/models';
+import { formatRelativeTime } from '../utils/date';
+
+interface Props {
+  theme: AppTheme;
+  sync: SyncState;
+  onPress: () => void;
+}
+
+export function StatusBanner({ theme, sync, onPress }: Props) {
+  let bg = theme.surfaceAlt;
+  let fg = theme.textSecondary;
+  let icon: keyof typeof Ionicons.glyphMap = 'cloud-done-outline';
+  let text = '';
+
+  if (!sync.isOnline || sync.status === 'offline') {
+    bg = theme.warningSoft;
+    fg = theme.warning;
+    icon = 'cloud-offline-outline';
+    text = `Offline mode • Showing saved data${sync.pendingChanges > 0 ? ` (${sync.pendingChanges} pending sync)` : ''}`;
+  } else if (sync.status === 'syncing') {
+    bg = theme.primarySoft;
+    fg = theme.primary;
+    icon = 'sync-outline';
+    text = 'Syncing with Google Drive...';
+  } else if (sync.status === 'error') {
+    bg = theme.dangerSoft;
+    fg = theme.danger;
+    icon = 'alert-circle-outline';
+    text = `Sync issue — tap to fix (${sync.pendingChanges} queued locally)`;
+  } else if (sync.status === 'synced' && sync.account) {
+    bg = theme.successSoft;
+    fg = theme.success;
+    icon = 'cloud-done-outline';
+    text = `Drive synced • ${formatRelativeTime(sync.lastSyncedAt)}`;
+  } else {
+    bg = theme.primarySoft;
+    fg = theme.primary;
+    icon = 'phone-portrait-outline';
+    text = 'Saved locally • Connect Google Drive in Settings';
+  }
+
+  return (
+    <TouchableOpacity activeOpacity={0.75} onPress={onPress} style={[styles.bar, { backgroundColor: bg }]}>
+      <Ionicons name={icon} size={15} color={fg} />
+      <Text numberOfLines={1} style={[styles.text, { color: fg }]}>
+        {text}
+      </Text>
+      <Ionicons name="chevron-forward" size={14} color={fg} />
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  text: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+});
