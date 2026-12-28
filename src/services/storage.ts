@@ -48,6 +48,7 @@ export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
     voiceMemos: Array.isArray(raw.voiceMemos) ? raw.voiceMemos : defaults.voiceMemos,
     vaultDocs: Array.isArray(raw.vaultDocs) ? raw.vaultDocs : defaults.vaultDocs,
     timerSessions: Array.isArray(raw.timerSessions) ? raw.timerSessions : defaults.timerSessions,
+    deletedIds: raw.deletedIds && typeof raw.deletedIds === 'object' ? raw.deletedIds : {},
   };
 }
 

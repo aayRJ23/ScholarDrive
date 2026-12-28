@@ -30,5 +30,6 @@ export function buildDefaultData(): PersistedData {
     voiceMemos: [],
     vaultDocs: [],
     timerSessions: [],
+    deletedIds: {},
   };
 }

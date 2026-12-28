@@ -242,6 +242,7 @@ export interface PersistedData {
   voiceMemos: VoiceMemo[];
   vaultDocs: VaultDoc[];
   timerSessions: TimerSession[];
+  deletedIds?: Record<string, string>; // Tombstones: itemId -> deletedAt ISO (prevents deleted items returning on Drive sync!)
 }
 
 export interface SeedAcademicBundle {

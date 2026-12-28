@@ -42,6 +42,17 @@ import {
 import { createId, safeJsonParse } from '../utils/id';
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncInFlight = false;
+let queuedSyncReason: string | null = null;
+let legacyCleanedThisSession = false;
+
+function markDeleted(prev: PersistedData, ids: string[], nowIso: string): Record<string, string> {
+  const next: Record<string, string> = { ...(prev.deletedIds || {}) };
+  for (const id of ids) {
+    if (id) next[id] = nowIso;
+  }
+  return next;
+}
 
 function hasUserContent(d: PersistedData): boolean {
   return (
@@ -165,12 +176,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     savePersistedData(next).catch(() => {});
     saveSyncMeta({ ...get().sync, pendingChanges: nextPending }).catch(() => {});
 
-    // Debounced auto-sync when online + connected to Google Drive
+    // Fast real-time debounced auto-sync (600ms) when online + connected to Google Drive
     if (isConnected && isOnline) {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
         get().syncNow('auto').catch(() => {});
-      }, 2500);
+      }, 600);
     }
   };
 
@@ -445,46 +456,58 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     syncNow: async (reason) => {
-      const { sync, data } = get();
-      if (!sync.isOnline) {
+      const initialSync = get().sync;
+      if (!initialSync.isOnline) {
         set((s) => ({ sync: { ...s.sync, status: 'offline' } }));
         return { ok: false, message: 'No internet — changes queued locally.' };
       }
-      if (!sync.account || !sync.account.driveConnected) {
+      if (!initialSync.account || !initialSync.account.driveConnected) {
         set((s) => ({ sync: { ...s.sync, status: 'local_only' } }));
         return { ok: false, message: 'Tap "Connect Google Drive" to fetch & sync.' };
       }
 
+      // Mutex: serialize concurrent syncs so rapid edits/deletes NEVER race or create duplicate files!
+      if (syncInFlight) {
+        queuedSyncReason = reason === 'auto' || queuedSyncReason === 'auto' ? 'auto' : reason || 'manual';
+        return { ok: true, message: 'Sync queued...' };
+      }
+
+      syncInFlight = true;
       set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));
       try {
         // 1. ALWAYS fetch latest data from Google Drive first!
-        const remoteRes = await downloadSyncDataFromDrive(sync.account);
-        let finalData = data;
+        const remoteRes = await downloadSyncDataFromDrive(initialSync.account);
+
+        // 2. Re-read FRESH local state AFTER network await so rapid deletes/edits are never overwritten!
+        const freshLocal = get().data;
+        const freshSync = get().sync;
+        let finalData = freshLocal;
         let shouldUpload = false;
         let note = '';
 
-        const localHasData = hasUserContent(data);
-        const localHasPending = sync.pendingChanges > 0;
+        const localHasData = hasUserContent(freshLocal);
+        const localHasDeletes = Object.keys(freshLocal.deletedIds || {}).length > 0;
+        const localHasPending = freshSync.pendingChanges > 0;
 
         if (remoteRes.parseError) {
           await saveSingleBackupOnDrive(
-            { ...sync.account, rootFolderId: remoteRes.rootFolderId },
-            data
+            { ...initialSync.account, rootFolderId: remoteRes.rootFolderId },
+            freshLocal
           ).catch(() => {});
-          shouldUpload = localHasData;
+          shouldUpload = localHasData || localHasDeletes;
           note = ' (Recovered corrupt file)';
         } else if (remoteRes.data) {
-          if ((reason === 'fetch' || reason === 'connect') && (!localHasPending || !localHasData)) {
+          if (
+            (reason === 'fetch' || reason === 'connect' || reason === 'manual') &&
+            !localHasPending &&
+            !localHasDeletes
+          ) {
             // Drive-first render: load Drive data directly as source of truth!
             finalData = remoteRes.data;
             shouldUpload = false;
-          } else if (!localHasPending && reason === 'manual') {
-            // Pure manual fetch when nothing changed locally
-            finalData = remoteRes.data;
-            shouldUpload = false;
           } else {
-            // Merge local offline edits with remote and PATCH the single db_sync.json in place
-            const { merged } = mergePersistedData(data, remoteRes.data);
+            // Merge local changes (including deletion tombstones!) with remote & PATCH single db_sync.json
+            const { merged } = mergePersistedData(freshLocal, remoteRes.data);
             finalData = merged;
             shouldUpload = true;
           }
@@ -500,7 +523,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (shouldUpload) {
           const uploadRes = await uploadSyncDataToDrive(
             {
-              ...sync.account,
+              ...initialSync.account,
               rootFolderId,
               syncFileId,
             },
@@ -510,11 +533,12 @@ export const useAppStore = create<AppStore>((set, get) => {
           syncFileId = uploadRes.syncFileId;
         }
 
-        // On connect or manual sync, tidy up any legacy db_sync_conflict_* files automatically
+        // Automatically tidy up any legacy db_sync_conflict_* spam files once per session & on connect/manual
         let cleaned = 0;
-        if (reason === 'manual' || reason === 'connect') {
+        if (reason === 'manual' || reason === 'connect' || !legacyCleanedThisSession) {
+          legacyCleanedThisSession = true;
           const cleanRes = await cleanupLegacyConflictFiles({
-            ...sync.account,
+            ...initialSync.account,
             rootFolderId,
           }).catch(() => ({ rootFolderId, trashedCount: 0 }));
           cleaned = cleanRes.trashedCount;
@@ -524,14 +548,18 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
 
         const nowIso = new Date().toISOString();
-        const emailKey = sync.account.email.trim().toLowerCase();
+        const emailKey = initialSync.account.email.trim().toLowerCase();
         const prevLinks = get().sync.savedDriveLinks || {};
+        // Preserve any brand-new local edits made during the upload itself!
+        const wroteNewerLocally = get().data.updatedAt !== freshLocal.updatedAt;
+        const remainingPending = wroteNewerLocally ? get().sync.pendingChanges : 0;
+
         const updatedSync: SyncState = {
           ...get().sync,
-          status: 'synced',
+          status: remainingPending > 0 ? 'syncing' : 'synced',
           lastSyncedAt: nowIso,
           lastError: undefined,
-          pendingChanges: 0,
+          pendingChanges: remainingPending,
           savedDriveLinks: {
             ...prevLinks,
             [emailKey]: {
@@ -542,16 +570,16 @@ export const useAppStore = create<AppStore>((set, get) => {
             },
           },
           account: {
-            ...sync.account,
+            ...initialSync.account,
             rootFolderId,
             syncFileId,
           },
         };
-        set({ data: finalData, sync: updatedSync });
+        set({ data: wroteNewerLocally ? get().data : finalData, sync: updatedSync });
         await saveSyncMeta(updatedSync);
 
         const baseMsg = shouldUpload
-          ? 'Saved & synced to ScholarDrive/db_sync.json'
+          ? 'Saved & updated ScholarDrive/db_sync.json'
           : remoteRes.data
             ? 'Fetched latest data from Google Drive'
             : 'Drive connected (empty — ready from scratch)';
@@ -566,6 +594,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           sync: { ...s.sync, status: 'error', lastError: friendly },
         }));
         return { ok: false, message: friendly };
+      } finally {
+        syncInFlight = false;
+        if (queuedSyncReason) {
+          const nextReason = queuedSyncReason;
+          queuedSyncReason = null;
+          setTimeout(() => {
+            get().syncNow(nextReason).catch(() => {});
+          }, 150);
+        }
       }
     },
 
@@ -618,11 +655,16 @@ export const useAppStore = create<AppStore>((set, get) => {
         ),
       })),
     deleteSubject: (id) =>
-      commit((prev) => ({
-        ...prev,
-        subjects: prev.subjects.filter((s) => s.id !== id),
-        attendance: prev.attendance.filter((a) => a.subjectId !== id),
-      })),
+      commit((prev) => {
+        const now = new Date().toISOString();
+        const removedAttendanceIds = prev.attendance.filter((a) => a.subjectId === id).map((a) => a.id);
+        return {
+          ...prev,
+          subjects: prev.subjects.filter((s) => s.id !== id),
+          attendance: prev.attendance.filter((a) => a.subjectId !== id),
+          deletedIds: markDeleted(prev, [id, ...removedAttendanceIds], now),
+        };
+      }),
 
     // Attendance
     markAttendance: (subjectId, date, status, slotId, note) =>
@@ -643,6 +685,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         attendance: prev.attendance.filter((a) => a.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Homework
@@ -685,6 +728,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         homework: prev.homework.filter((h) => h.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Reminders
@@ -728,6 +772,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         reminders: prev.reminders.filter((r) => r.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       }));
     },
 
@@ -751,6 +796,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         calendarEvents: prev.calendarEvents.filter((e) => e.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Notes
@@ -773,6 +819,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         notes: prev.notes.filter((n) => n.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Voice Memos
@@ -795,6 +842,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         voiceMemos: prev.voiceMemos.filter((v) => v.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Vault Docs
@@ -817,6 +865,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit((prev) => ({
         ...prev,
         vaultDocs: prev.vaultDocs.filter((d) => d.id !== id),
+        deletedIds: markDeleted(prev, [id], new Date().toISOString()),
       })),
 
     // Timer Sessions

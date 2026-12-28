@@ -97,20 +97,39 @@ export async function ensureScholarDriveTree(accessToken: string): Promise<{
   return { rootFolderId, coursesFolderId, voiceFolderId, vaultFolderId };
 }
 
+async function findFilesInFolder(
+  accessToken: string,
+  rootFolderId: string,
+  filename: string
+): Promise<{ id: string }[]> {
+  const q = encodeURIComponent(
+    `name = '${filename.replace(/'/g, "\\'")}' and '${rootFolderId}' in parents and trashed = false`
+  );
+  const res = await driveFetch(
+    `${DRIVE_API}/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=20`,
+    accessToken
+  );
+  const data = (await res.json()) as { files?: { id: string }[] };
+  return data.files || [];
+}
+
 async function findFileInFolder(
   accessToken: string,
   rootFolderId: string,
   filename: string
 ): Promise<string | undefined> {
-  const q = encodeURIComponent(
-    `name = '${filename.replace(/'/g, "\\'")}' and '${rootFolderId}' in parents and trashed = false`
-  );
-  const res = await driveFetch(
-    `${DRIVE_API}/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=5`,
-    accessToken
-  );
-  const data = (await res.json()) as { files?: { id: string }[] };
-  return data.files?.[0]?.id;
+  const files = await findFilesInFolder(accessToken, rootFolderId, filename);
+  // If duplicate files with the exact same name ever exist inside ScholarDrive/, keep newest & trash extras.
+  if (files.length > 1) {
+    for (const extra of files.slice(1)) {
+      driveFetch(`${DRIVE_API}/files/${extra.id}`, accessToken, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true }),
+      }).catch(() => {});
+    }
+  }
+  return files[0]?.id;
 }
 
 export async function findSyncFile(accessToken: string, rootFolderId: string): Promise<string | undefined> {
@@ -354,7 +373,9 @@ export async function deleteAllScholarDriveDataFromDrive(
 }
 
 /**
- * Deterministic timestamp-based merge so offline edits from iPhone + iPad merge cleanly into ONE `db_sync.json`!
+ * Deterministic timestamp-based merge WITH deletion tombstones (`deletedIds`).
+ * Deleted items never resurrect from Google Drive, and offline edits from multiple devices merge cleanly
+ * into ONE single `db_sync.json`!
  */
 export function mergePersistedData(local: PersistedData, remote: PersistedData): {
   merged: PersistedData;
@@ -363,6 +384,21 @@ export function mergePersistedData(local: PersistedData, remote: PersistedData):
   const localTime = new Date(local.updatedAt || 0).getTime();
   const remoteTime = new Date(remote.updatedAt || 0).getTime();
   let hadConflict = false;
+
+  // Merge deletion tombstones (keep latest deletion timestamp per ID, prune > 30 days old)
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const mergedDeletedIds: Record<string, string> = {};
+  const addTombstones = (src?: Record<string, string>) => {
+    if (!src) return;
+    for (const [id, iso] of Object.entries(src)) {
+      const ts = new Date(iso).getTime();
+      if (!ts || ts < cutoff) continue;
+      const prevTs = mergedDeletedIds[id] ? new Date(mergedDeletedIds[id]).getTime() : 0;
+      if (ts >= prevTs) mergedDeletedIds[id] = iso;
+    }
+  };
+  addTombstones(remote.deletedIds);
+  addTombstones(local.deletedIds);
 
   function mergeById<T extends { id: string; updatedAt?: string; createdAt?: string; completedAt?: string }>(
     a: T[],
@@ -380,7 +416,16 @@ export function mergePersistedData(local: PersistedData, remote: PersistedData):
         map.set(item.id, item);
       }
     }
-    return Array.from(map.values());
+    // Drop any item that was deleted at or after its last update!
+    const result: T[] = [];
+    for (const item of map.values()) {
+      const deletedIso = mergedDeletedIds[item.id];
+      if (deletedIso && new Date(deletedIso).getTime() >= stampOf(item)) {
+        continue;
+      }
+      result.push(item);
+    }
+    return result;
   }
 
   const newerSettings = localTime >= remoteTime ? local.settings : remote.settings;
@@ -397,6 +442,7 @@ export function mergePersistedData(local: PersistedData, remote: PersistedData):
     voiceMemos: mergeById(local.voiceMemos, remote.voiceMemos),
     vaultDocs: mergeById(local.vaultDocs, remote.vaultDocs),
     timerSessions: mergeById(local.timerSessions, remote.timerSessions),
+    deletedIds: mergedDeletedIds,
   };
 
   return { merged, hadConflict };
