@@ -38,25 +38,32 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   const [name, setName] = useState(data.settings.userName);
   const [inst, setInst] = useState(data.settings.institutionLabel);
+  const [driveClientIdInput, setDriveClientIdInput] = useState(sync.googleClientIdWeb || '');
   const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
 
-  const activeClientId = GOOGLE_OAUTH_CONFIG.webClientId || sync.googleClientIdWeb || '';
+  const loginClientId = GOOGLE_OAUTH_CONFIG.webClientId || sync.googleClientIdWeb || '';
+  const activeDriveClientId = driveClientIdInput.trim() || loginClientId;
   const redirectUri = GOOGLE_OAUTH_CONFIG.redirectUri;
 
   const startOAuth = async (purpose: 'login' | 'drive') => {
-    if (!activeClientId) {
+    const cid = purpose === 'drive' ? activeDriveClientId : loginClientId;
+    if (!cid) {
       Alert.alert(
-        'Google Sign-In Not Configured',
-        'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in E:\\ScholarDrive\\.env and restart Expo.'
+        purpose === 'drive' ? 'Paste Your Google Client ID' : 'Google Sign-In Not Configured',
+        purpose === 'drive'
+          ? 'Enter your own Google Cloud OAuth Web Client ID in the field below to connect your personal Google Drive.'
+          : 'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in E:\\ScholarDrive\\.env and restart Expo.'
       );
       return;
     }
-    setGoogleClientIds({ web: activeClientId });
+    if (purpose === 'drive' && driveClientIdInput.trim()) {
+      setGoogleClientIds({ web: driveClientIdInput.trim() });
+    }
     setOauthBusy(true);
     try {
       const res = await launchGoogleOAuth({
-        clientId: activeClientId,
+        clientId: cid,
         scopes: purpose === 'login' ? ['openid', 'profile', 'email'] : GOOGLE_DRIVE_SCOPES,
         proxyRedirectUri: redirectUri,
       });
@@ -99,7 +106,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
       <ScreenHeader
         theme={theme}
         title="Settings & Drive"
-        subtitle="Account, 5TB Google Drive sync & backups"
+        subtitle="Account, Google Drive sync & backups"
         action={onBack ? { label: 'Done', icon: 'checkmark', onPress: onBack, variant: 'surface' } : undefined}
       />
 
@@ -169,14 +176,42 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                 </View>
               </>
             ) : (
-              <PrimaryButton
-                theme={theme}
-                label={oauthBusy ? 'Connecting...' : 'Connect Google Drive (5TB Sync)'}
-                icon="cloud-upload-outline"
-                onPress={() => startOAuth('drive')}
-                disabled={oauthBusy}
-                style={{ marginBottom: 8 }}
-              />
+              <>
+                <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 8, lineHeight: 17 }}>
+                  Link <Text style={{ fontWeight: '800' }}>your own Google Drive</Text> using your own OAuth Client ID (least-privilege <Text style={{ fontWeight: '800' }}>drive.file</Text> scope — only sees <Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>).
+                </Text>
+                <LabeledInput
+                  theme={theme}
+                  label="Your Google Drive OAuth Client ID"
+                  value={driveClientIdInput}
+                  onChangeText={setDriveClientIdInput}
+                  autoCapitalize="none"
+                  placeholder="xxxx.apps.googleusercontent.com"
+                />
+                <View style={{ backgroundColor: theme.surfaceAlt, padding: 8, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 10.5, color: theme.textSecondary }}>
+                    Redirect: {redirectUri}
+                  </Text>
+                  <PrimaryButton
+                    theme={theme}
+                    label="Copy"
+                    variant="secondary"
+                    style={{ paddingVertical: 5, paddingHorizontal: 10 }}
+                    onPress={async () => {
+                      await Clipboard.setStringAsync(redirectUri);
+                      showToast('Redirect URI copied!');
+                    }}
+                  />
+                </View>
+                <PrimaryButton
+                  theme={theme}
+                  label={oauthBusy ? 'Connecting...' : 'Connect Google Drive'}
+                  icon="cloud-upload-outline"
+                  onPress={() => startOAuth('drive')}
+                  disabled={oauthBusy}
+                  style={{ marginBottom: 8 }}
+                />
+              </>
             )}
 
             <PrimaryButton

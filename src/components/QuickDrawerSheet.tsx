@@ -258,7 +258,7 @@ export function QuickDrawerSheet({
               Full Settings &amp; Google Drive
             </Text>
             <Text style={{ fontSize: 11, color: theme.textMuted }}>
-              Connect 5TB Drive, backups, alarm tones &amp; profile
+              Connect Google Drive, backups, alarm tones &amp; profile
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
