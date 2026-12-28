@@ -19,6 +19,7 @@ import { AuthGateScreen } from './src/components/AuthGateScreen';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { GlobalSearchModal } from './src/components/GlobalSearchModal';
 import { MapsDockAndSheet } from './src/components/MapsDockAndSheet';
+import { MentorChatModal } from './src/components/MentorChatModal';
 import { PressableScale } from './src/components/Motion';
 import { QuickCaptureModal } from './src/components/QuickCaptureModal';
 import { StatusBanner } from './src/components/StatusBanner';
@@ -74,6 +75,8 @@ function MainShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mentorOpen, setMentorOpen] = useState(false);
+  const [mentorSeedQ, setMentorSeedQ] = useState<string | undefined>(undefined);
   const [lastPrimaryTab, setLastPrimaryTab] = useState<TabKey>('today');
   const [focusSubTab, setFocusSubTab] = useState<'timer' | 'reminders'>('timer');
   const [vaultSubSection, setVaultSubSection] = useState<'notes' | 'voice' | 'vault'>('notes');
@@ -144,6 +147,11 @@ function MainShell() {
     setActiveTab(key);
   };
 
+  const openMentor = (question?: string) => {
+    setMentorSeedQ(question);
+    setMentorOpen(true);
+  };
+
   const renderCachedScreens = () => {
     const openDrawer = () => setDrawerOpen(true);
     const wrap = (key: TabKey, node: React.ReactNode) => {
@@ -159,7 +167,7 @@ function MainShell() {
     };
     return (
       <>
-        {wrap('today', <TodayScreen theme={theme} onOpenSearch={() => setSearchOpen(true)} onOpenCapture={() => setCaptureOpen(true)} onOpenDrawer={openDrawer} />)}
+        {wrap('today', <TodayScreen theme={theme} onOpenSearch={() => setSearchOpen(true)} onOpenCapture={() => setCaptureOpen(true)} onOpenDrawer={openDrawer} onOpenMentor={openMentor} />)}
         {wrap('subjects', <SubjectsScreen theme={theme} onOpenDrawer={openDrawer} />)}
         {wrap('calendar', <CalendarScreen theme={theme} onOpenDrawer={openDrawer} />)}
         {wrap('focus', <FocusScreen theme={theme} onOpenDrawer={openDrawer} initialSubTab={focusSubTab} />)}
@@ -333,6 +341,19 @@ function MainShell() {
           ) : null}
 
           {isTablet && drawerOpen ? dockNode : null}
+          <MentorChatModal
+            visible={mentorOpen}
+            theme={theme}
+            initialQuestion={mentorSeedQ}
+            onClose={() => {
+              setMentorOpen(false);
+              setMentorSeedQ(undefined);
+            }}
+            onNavigateAction={(target) => {
+              if (target === 'capture') setCaptureOpen(true);
+              else switchTab(target);
+            }}
+          />
           <GlobalSearchModal visible={searchOpen} theme={theme} onClose={() => setSearchOpen(false)} />
           <QuickCaptureModal visible={captureOpen} theme={theme} onClose={() => setCaptureOpen(false)} />
         </SafeAreaView>

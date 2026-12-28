@@ -213,6 +213,7 @@ export interface AppSettings {
   defaultBreakMins: number;
   defaultTargetAttendance: number;
   mentorEnabled: boolean;
+  geminiApiKey?: string; // Optional user-owned Gemini key (BYOK) for live AI Mentor chat
   vaultPinHash?: string; // SHA-256 hash stored securely
   vaultUseBiometrics: boolean;
 }

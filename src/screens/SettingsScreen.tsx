@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { FadeSlideIn } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
 import { GOOGLE_OAUTH_CONFIG } from '../config/oauth';
@@ -124,6 +125,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
       />
 
       {/* Google Drive BYOD Card */}
+      <FadeSlideIn delayMs={30} offsetY={10}>
       <Card theme={theme} style={{ marginBottom: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -282,6 +284,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
           </>
         )}
       </Card>
+      </FadeSlideIn>
 
       {/* Profile & Preferences */}
       <Card theme={theme} style={{ marginBottom: 10 }}>

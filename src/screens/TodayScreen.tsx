@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
+import { buildDailyMentorInsight } from '../services/mentor';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
 import { computeAttendanceStats } from '../utils/attendance';
@@ -25,11 +26,13 @@ export function TodayScreen({
   onOpenSearch,
   onOpenCapture,
   onOpenDrawer,
+  onOpenMentor,
 }: {
   theme: AppTheme;
   onOpenSearch: () => void;
   onOpenCapture: () => void;
   onOpenDrawer: () => void;
+  onOpenMentor: (question?: string) => void;
 }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
@@ -130,31 +133,8 @@ export function TodayScreen({
     );
   }, [data.timerSessions, todayKey]);
 
-  // Smart mentor guidance message
-  const mentorMessage = useMemo(() => {
-    if (todayHoliday) {
-      return `Holiday today (${todayHoliday.title})! Great chance to clear pending HW or revise tough topics calmly.`;
-    }
-    const overdue = data.homework.filter((h) => !h.completed && h.dueDate < todayKey).length;
-    if (overdue > 0) {
-      return `You have ${overdue} overdue task${overdue > 1 ? 's' : ''}. Knock out the smallest one in a 25-min Focus block first!`;
-    }
-    if (attendanceAlerts.length > 0) {
-      const a = attendanceAlerts[0];
-      return `Attendance watch: ${a.subject.code} is at ${a.stats.percentage.toFixed(0)}%. ${a.stats.message}`;
-    }
-    const nextClass = todayClasses.find((c) => !c.isPast);
-    if (nextClass) {
-      return nextClass.isNow
-        ? `You're in ${nextClass.code} right now (${nextClass.room || 'class'}). Tap + to auto-tag a note or HW!`
-        : `Next up: ${nextClass.code} at ${formatTime12h(nextClass.startTime)}. Review last notes for 5 mins before entering!`;
-    }
-    if (upcomingExams.length > 0) {
-      const diff = daysBetween(todayKey, upcomingExams[0].date);
-      return `${upcomingExams[0].title} is in ${diff} day${diff === 1 ? '' : 's'}. Small daily revision beats late cramming!`;
-    }
-    return `Clean slate! Plan your top 2 priorities or start a focused study session.`;
-  }, [todayHoliday, data.homework, todayKey, attendanceAlerts, todayClasses, upcomingExams]);
+  // Real context-aware AI Mentor insight driven by live timetable, HW, exams & attendance
+  const mentorInsight = useMemo(() => buildDailyMentorInsight(data), [data]);
 
   const getAttStatus = (subjectId: string, slotId: string) =>
     data.attendance.find((a) => a.subjectId === subjectId && a.date === todayKey && a.slotId === slotId)?.status;
@@ -178,16 +158,50 @@ export function TodayScreen({
         avatarLetter={data.settings.userName || 'S'}
       />
 
-      {/* Mentor Card */}
+      {/* Interactive AI Academic Mentor Hero Card (Matches Splash/Login DNA) */}
       {data.settings.mentorEnabled ? (
         <FadeSlideIn delayMs={40}>
-          <View style={[styles.mentor, { backgroundColor: theme.navy }]}>
+          <PressableScale
+            haptic
+            scaleTo={0.985}
+            onPress={() => onOpenMentor()}
+            style={[styles.mentor, { backgroundColor: theme.navy }]}
+          >
             <View style={styles.mentorHead}>
-              <PulseDot color="#38BDF8" size={7} />
-              <Text style={styles.mentorLabel}>DAILY MENTOR GUIDE</Text>
+              <PulseDot
+                color={
+                  mentorInsight.tone === 'urgent'
+                    ? '#F87171'
+                    : mentorInsight.tone === 'warning'
+                      ? '#FBBF24'
+                      : mentorInsight.tone === 'success'
+                        ? '#34D399'
+                        : '#38BDF8'
+                }
+                size={7}
+              />
+              <Text style={styles.mentorLabel}>AI ACADEMIC MENTOR</Text>
+              <View style={{ flex: 1 }} />
+              <View style={styles.askBadge}>
+                <Ionicons name="sparkles" size={11} color="#7DD3FC" />
+                <Text style={{ color: '#7DD3FC', fontSize: 10.5, fontWeight: '800' }}>Ask →</Text>
+              </View>
             </View>
-            <Text style={styles.mentorText}>{mentorMessage}</Text>
-          </View>
+            <Text style={styles.mentorHeadline}>{mentorInsight.headline}</Text>
+            <Text style={styles.mentorText}>{mentorInsight.body}</Text>
+            <View style={styles.mentorChips}>
+              {mentorInsight.chips.slice(0, 2).map((chip) => (
+                <TouchableOpacity
+                  key={chip}
+                  activeOpacity={0.75}
+                  onPress={() => onOpenMentor(chip)}
+                  style={styles.mentorChip}
+                >
+                  <Text numberOfLines={1} style={styles.mentorChipTxt}>{chip}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </PressableScale>
         </FadeSlideIn>
       ) : null}
 
@@ -517,10 +531,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  mentor: { borderRadius: 16, padding: 14, marginBottom: 12 },
-  mentorHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-  mentorLabel: { color: '#7DD3FC', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7 },
-  mentorText: { color: '#F1F5F9', fontSize: 13.2, lineHeight: 19, fontWeight: '500' },
+  mentor: {
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.22)',
+  },
+  mentorHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 5 },
+  mentorLabel: { color: '#7DD3FC', fontSize: 10.2, fontWeight: '800', letterSpacing: 0.7 },
+  askBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  mentorHeadline: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '900', marginBottom: 3, letterSpacing: -0.2 },
+  mentorText: { color: '#CBD5E1', fontSize: 12.6, lineHeight: 18.5, fontWeight: '500' },
+  mentorChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+  mentorChip: {
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(125,211,252,0.25)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    maxWidth: '100%',
+  },
+  mentorChipTxt: { color: '#E0F2FE', fontSize: 11, fontWeight: '700' },
   kpiRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
   kpi: { flex: 1, padding: 10, alignItems: 'center', borderRadius: 13 },
   kpiVal: { fontSize: 18, fontWeight: '900' },

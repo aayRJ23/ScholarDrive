@@ -12,9 +12,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AnimatedProgressBar, KeyboardSafe, PulseDot } from '../components/Motion';
+import { AnimatedProgressBar, FadeSlideIn, KeyboardSafe, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
+import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton, SegmentedBar } from '../components/UI';
 import { cancelNotification, scheduleTimerNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound, stopAlarmSound } from '../services/sounds';
 import { useAppStore } from '../store/useAppStore';
@@ -178,18 +178,18 @@ export function FocusScreen({
           avatarLetter={data.settings.userName}
         />
 
-        <View style={{ flexDirection: 'row', marginBottom: 10 }}>
-          <Chip theme={theme} label="Study Timer" selected={tab === 'timer'} onPress={() => setTab('timer')} />
-          <Chip
-            theme={theme}
-            label={`Reminders (${data.reminders.length})`}
-            selected={tab === 'reminders'}
-            onPress={() => setTab('reminders')}
-          />
-        </View>
+        <SegmentedBar
+          theme={theme}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { key: 'timer', label: 'Focus Timer' },
+            { key: 'reminders', label: `Reminders (${data.reminders.length})` },
+          ]}
+        />
 
         {tab === 'timer' ? (
-          <>
+          <FadeSlideIn duration={210}>
             <Card theme={theme} style={styles.timerCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {running ? <PulseDot color={theme.success} size={8} /> : null}
@@ -332,7 +332,7 @@ export function FocusScreen({
                 ))
               )}
             </Card>
-          </>
+          </FadeSlideIn>
         ) : (
           // Reminders Tab
           data.reminders.length === 0 ? (

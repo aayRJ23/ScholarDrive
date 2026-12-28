@@ -23,9 +23,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { KeyboardSafe, PulseDot } from '../components/Motion';
+import { FadeSlideIn, KeyboardSafe, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
+import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton, SegmentedBar } from '../components/UI';
 import {
   authenticateWithBiometrics,
   decryptVaultText,
@@ -403,11 +403,16 @@ export function VaultScreen({
           avatarLetter={data.settings.userName}
         />
 
-        <View style={{ flexDirection: 'row', marginBottom: 10 }}>
-          <Chip theme={theme} label={`Notes (${data.notes.length})`} selected={section === 'notes'} onPress={() => setSection('notes')} />
-          <Chip theme={theme} label={`Voice (${data.voiceMemos.length})`} selected={section === 'voice'} onPress={() => setSection('voice')} />
-          <Chip theme={theme} label={`🔒 Vault (${data.vaultDocs.length})`} selected={section === 'vault'} onPress={() => setSection('vault')} />
-        </View>
+        <SegmentedBar
+          theme={theme}
+          value={section}
+          onChange={setSection}
+          options={[
+            { key: 'notes', label: `Notes (${data.notes.length})` },
+            { key: 'voice', label: `Voice (${data.voiceMemos.length})` },
+            { key: 'vault', label: `ID Vault (${data.vaultDocs.length})` },
+          ]}
+        />
 
         {/* NOTES */}
         {section === 'notes' ? (
@@ -421,10 +426,11 @@ export function VaultScreen({
               onAction={() => setNoteOpen(true)}
             />
           ) : (
-            data.notes.map((n) => {
+            data.notes.map((n, idx) => {
               const sub = data.subjects.find((s) => s.id === n.subjectId);
               return (
-                <Card key={n.id} theme={theme} style={{ marginBottom: 9 }}>
+                <FadeSlideIn key={n.id} delayMs={Math.min(180, idx * 35)}>
+                <Card theme={theme} style={{ marginBottom: 9 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                     {n.pinned ? <Ionicons name="pin" size={14} color={theme.warning} /> : null}
                     {sub ? <Badge label={sub.code} bg={sub.color} fg="#FFFFFF" /> : null}
@@ -461,6 +467,7 @@ export function VaultScreen({
                     </View>
                   ) : null}
                 </Card>
+                </FadeSlideIn>
               );
             })
           )

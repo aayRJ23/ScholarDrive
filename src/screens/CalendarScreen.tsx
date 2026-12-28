@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { KeyboardSafe } from '../components/Motion';
+import { FadeSlideIn, KeyboardSafe } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -173,6 +173,7 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
           avatarLetter={data.settings.userName}
         />
 
+        <FadeSlideIn delayMs={30} offsetY={10}>
         <View style={isTablet ? styles.tabletRow : undefined}>
           {/* Month Grid */}
           <Card theme={theme} style={[isTablet && { flex: 1.15 }]}>
@@ -335,6 +336,7 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
             ) : null}
           </View>
         </View>
+        </FadeSlideIn>
         <View style={{ height: 30 }} />
       </ScrollView>
 

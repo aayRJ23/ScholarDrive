@@ -256,6 +256,70 @@ export function PrimaryButton({
   );
 }
 
+/**
+ * Consistent iOS-style segmented pill bar (matches Auth/Dock design language).
+ */
+export function SegmentedBar<T extends string>({
+  theme,
+  options,
+  value,
+  onChange,
+}: {
+  theme: AppTheme;
+  options: { key: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        backgroundColor: theme.surfaceAlt,
+        borderColor: theme.borderLight,
+        borderWidth: 1,
+        borderRadius: 13,
+        padding: 3,
+        marginBottom: 10,
+      }}
+    >
+      {options.map((opt) => {
+        const active = opt.key === value;
+        return (
+          <TouchableOpacity
+            key={opt.key}
+            activeOpacity={0.78}
+            onPress={() => {
+              if (!active) {
+                Haptics.selectionAsync().catch(() => {});
+                onChange(opt.key);
+              }
+            }}
+            style={{
+              flex: 1,
+              paddingVertical: 8,
+              borderRadius: 10,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: active ? theme.navy : 'transparent',
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 12.2,
+                fontWeight: active ? '800' : '600',
+                color: active ? '#FFFFFF' : theme.textSecondary,
+              }}
+            >
+              {opt.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   secRow: {
     flexDirection: 'row',

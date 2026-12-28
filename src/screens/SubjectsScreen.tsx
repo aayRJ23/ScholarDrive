@@ -10,9 +10,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AnimatedProgressBar, KeyboardSafe } from '../components/Motion';
+import { AnimatedProgressBar, FadeSlideIn, KeyboardSafe } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
+import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton, SegmentedBar } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, SUBJECT_COLORS, useLayout } from '../theme/theme';
 import { DayOfWeek, ScheduleSlot, Subject } from '../types/models';
@@ -152,10 +152,15 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
           avatarLetter={data.settings.userName}
         />
 
-        <View style={{ flexDirection: 'row', marginBottom: 10 }}>
-          <Chip theme={theme} label="Subject Profiles" selected={view === 'profiles'} onPress={() => setView('profiles')} />
-          <Chip theme={theme} label="Weekly Timetable" selected={view === 'timetable'} onPress={() => setView('timetable')} />
-        </View>
+        <SegmentedBar
+          theme={theme}
+          value={view}
+          onChange={setView}
+          options={[
+            { key: 'profiles', label: `Profiles (${data.subjects.length})` },
+            { key: 'timetable', label: 'Weekly Timetable' },
+          ]}
+        />
 
         {view === 'profiles' ? (
           data.subjects.length === 0 ? (
@@ -185,13 +190,12 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                       : theme.success;
 
                 return (
+                  <FadeSlideIn key={s.id} delayMs={Math.min(200, data.subjects.indexOf(s) * 45)} style={isTablet ? { width: '48.8%' } : undefined}>
                   <Card
-                    key={s.id}
                     theme={theme}
                     style={[
                       styles.subCard,
                       { borderTopColor: s.color, borderTopWidth: 4 },
-                      isTablet && { width: '48.8%' },
                     ]}
                   >
                     <View style={styles.subTop}>
@@ -287,6 +291,7 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                       </Text>
                     ) : null}
                   </Card>
+                  </FadeSlideIn>
                 );
               })}
             </View>
