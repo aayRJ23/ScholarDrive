@@ -14,7 +14,7 @@ import { KeyboardSafe } from './Motion';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { Priority } from '../types/models';
-import { getDayOfWeek, nowMinutes, timeToMinutes, toDateKey } from '../utils/date';
+import { getDayOfWeek, isValidDateKey, isValidTime, nowMinutes, timeToMinutes, toDateKey } from '../utils/date';
 import { parseQuickInput } from '../utils/smartParse';
 import { Badge, Chip, LabeledInput, PrimaryButton } from './UI';
 
@@ -101,13 +101,23 @@ export function QuickCaptureModal({
       showToast('Please enter a title first.');
       return;
     }
+    const cleanDate = (date || toDateKey()).trim();
+    const cleanTime = (time || '').trim();
+    if (mode !== 'note' && !isValidDateKey(cleanDate)) {
+      showToast('Use a valid date (YYYY-MM-DD).');
+      return;
+    }
+    if (mode !== 'note' && cleanTime && !isValidTime(cleanTime)) {
+      showToast('Use 24h time format (HH:MM, e.g. 09:30 or 18:00).');
+      return;
+    }
     if (mode === 'hw') {
       addHomework({
         subjectId,
         title: t,
         description: body.trim() || undefined,
-        dueDate: date || toDateKey(),
-        dueTime: time,
+        dueDate: cleanDate,
+        dueTime: cleanTime || undefined,
         priority,
         category: 'homework',
       });
@@ -128,8 +138,8 @@ export function QuickCaptureModal({
         note: body.trim() || undefined,
         category: 'custom',
         subjectId,
-        date: date || toDateKey(),
-        time: time || '09:00',
+        date: cleanDate,
+        time: cleanTime || '09:00',
         repeat: 'none',
         sound: 'calm_chime',
         enabled: true,
@@ -138,8 +148,8 @@ export function QuickCaptureModal({
     } else {
       addCalendarEvent({
         title: t,
-        date: date || toDateKey(),
-        startTime: time,
+        date: cleanDate,
+        startTime: cleanTime || undefined,
         type: 'academic',
         subjectId,
         description: body.trim() || undefined,

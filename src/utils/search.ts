@@ -2,7 +2,7 @@ import { PersistedData, TabKey } from '../types/models';
 
 export interface SearchResult {
   id: string;
-  kind: 'subject' | 'homework' | 'note' | 'reminder' | 'calendar' | 'voice' | 'vault';
+  kind: 'subject' | 'homework' | 'note' | 'reminder' | 'calendar' | 'voice' | 'vault' | 'class_log';
   title: string;
   subtitle: string;
   targetTab: TabKey;
@@ -112,6 +112,21 @@ export function runGlobalSearch(data: PersistedData, rawQuery: string): SearchRe
         subtitle: `Encrypted Vault • ${d.docType.toUpperCase()}`,
         targetTab: 'vault',
         badge: 'Vault',
+      });
+    }
+  }
+
+  for (const a of data.attendance) {
+    if (!a.note) continue;
+    const hay = `${a.note} ${a.date} ${a.isExtra ? 'extra class' : ''} ${subName(a.subjectId)}`.toLowerCase();
+    if (hay.includes(q)) {
+      results.push({
+        id: a.id,
+        kind: 'class_log',
+        title: `${subName(a.subjectId) || 'Class'} • ${a.date}${a.isExtra ? ' (Extra)' : ''}`,
+        subtitle: a.note.slice(0, 60).replace(/\n/g, ' '),
+        targetTab: 'subjects',
+        badge: 'Class Log',
       });
     }
   }

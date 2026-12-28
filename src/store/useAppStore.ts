@@ -185,7 +185,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       },
     }));
 
-    savePersistedData(next).catch(() => {});
+    savePersistedData(next).catch(() => {
+      set({ toastMessage: 'Warning: Could not save locally — check device storage.' });
+    });
     saveSyncMeta({ ...get().sync, pendingChanges: nextPending }).catch(() => {});
 
     // Fast real-time debounced auto-sync (600ms) when online + connected to Google Drive
@@ -914,14 +916,16 @@ export const useAppStore = create<AppStore>((set, get) => {
       })),
 
     // Timer Sessions
-    logTimerSession: (s) =>
+    logTimerSession: (s) => {
+      if (!s.durationSec || s.durationSec <= 0 || !isFinite(s.durationSec)) return;
       commit((prev) => ({
         ...prev,
         timerSessions: [
           { ...s, id: createId('ts'), completedAt: new Date().toISOString() },
           ...prev.timerSessions,
         ].slice(0, 300),
-      })),
+      }));
+    },
 
     // Bulk JSON import (for academic calendar, holidays, subjects, reminders)
     importAcademicBundle: (rawJson) => {

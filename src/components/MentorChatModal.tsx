@@ -74,28 +74,42 @@ export function MentorChatModal({
     setInput('');
     setThinking(true);
 
-    // Subtle natural thinking beat so response feels crisp & conversational
-    await new Promise((r) => setTimeout(r, activeGeminiKey ? 50 : 280));
-    const reply = await askMentor({
-      data,
-      question: q,
-      isOnline: sync.isOnline,
-      geminiApiKey: activeGeminiKey,
-    });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: createId('m_a'),
-        role: 'mentor',
-        source: reply.source,
-        text: reply.text,
-        action: reply.action,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-    setThinking(false);
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    try {
+      // Subtle natural thinking beat so response feels crisp & conversational
+      await new Promise((r) => setTimeout(r, activeGeminiKey ? 50 : 280));
+      const reply = await askMentor({
+        data,
+        question: q,
+        isOnline: sync.isOnline,
+        geminiApiKey: activeGeminiKey,
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId('m_a'),
+          role: 'mentor',
+          source: reply.source,
+          text: reply.text,
+          action: reply.action,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId('m_err'),
+          role: 'mentor',
+          source: 'offline',
+          text: 'Could not reach AI right now — please try again in a second.',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setThinking(false);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    }
   };
 
   useEffect(() => {

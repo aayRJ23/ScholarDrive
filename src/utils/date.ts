@@ -115,7 +115,11 @@ export function getMonthGrid(year: number, monthIndex: number): (string | null)[
 }
 
 export function isValidDateKey(key: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(key);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const [y, m, d] = key.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
 export function isValidTime(hhmm: string): boolean {

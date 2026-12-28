@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -13,8 +14,8 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     return { hasError: true, message: error?.message || 'Unexpected rendering error.' };
   }
 
-  componentDidCatch() {
-    // Kept safe in-app without crashing the process
+  componentDidCatch(error: Error) {
+    console.warn('[ScholarDrive ErrorBoundary]', error?.message);
   }
 
   render() {
@@ -29,6 +30,12 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             onPress={() => this.setState({ hasError: false, message: '' })}
           >
             <Text style={styles.btnText}>Reload Screen</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.btn, { backgroundColor: 'rgba(255,255,255,0.12)', marginTop: 10 }]}
+            onPress={() => Clipboard.setStringAsync(this.state.message).catch(() => {})}
+          >
+            <Text style={styles.btnText}>Copy Error Details</Text>
           </TouchableOpacity>
         </View>
       );

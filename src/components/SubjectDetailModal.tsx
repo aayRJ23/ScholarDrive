@@ -29,6 +29,7 @@ import {
   formatTime12h,
   getDayOfWeek,
   isValidDateKey,
+  isValidTime,
   toDateKey,
 } from '../utils/date';
 import { createId, formatBytes } from '../utils/id';
@@ -158,7 +159,11 @@ export function SubjectDetailModal({
 
   const saveClassLog = () => {
     if (!isValidDateKey(logDate.trim())) {
-      showToast('Use YYYY-MM-DD format (e.g. 2026-12-28).');
+      showToast('Use a valid date (YYYY-MM-DD, e.g. 2026-12-28).');
+      return;
+    }
+    if (logTime.trim() && !isValidTime(logTime.trim())) {
+      showToast('Use 24h HH:MM time (e.g. 17:00) or leave blank.');
       return;
     }
     if (editingLog) {

@@ -39,6 +39,7 @@ export function GlobalSearchModal({
       case 'calendar': return 'calendar-outline';
       case 'voice': return 'mic-outline';
       case 'vault': return 'lock-closed-outline';
+      case 'class_log': return 'time-outline';
     }
   };
 
