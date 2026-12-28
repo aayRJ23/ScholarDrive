@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AnimatedProgressBar, FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SubjectDetailModal } from '../components/SubjectDetailModal';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
 import { buildDailyMentorInsight } from '../services/mentor';
 import { useAppStore } from '../store/useAppStore';
@@ -43,6 +44,7 @@ export function TodayScreen({
   const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
   const [refreshing, setRefreshing] = useState(false);
+  const [hubSubjectId, setHubSubjectId] = useState<string | null>(null);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -306,6 +308,7 @@ export function TodayScreen({
                 <Card
                   key={`${c.subjectId}_${c.slotId}`}
                   theme={theme}
+                  onPress={() => setHubSubjectId(c.subjectId)}
                   style={[
                     styles.classCard,
                     { borderLeftColor: c.color, borderLeftWidth: 4 },
@@ -549,6 +552,12 @@ export function TodayScreen({
       </View>
 
       <View style={{ height: 26 }} />
+      <SubjectDetailModal
+        subject={data.subjects.find((s) => s.id === hubSubjectId) || null}
+        theme={theme}
+        initialTab="history"
+        onClose={() => setHubSubjectId(null)}
+      />
     </ScrollView>
   );
 }

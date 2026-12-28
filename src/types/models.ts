@@ -34,7 +34,9 @@ export interface AttendanceRecord {
   date: string; // "YYYY-MM-DD"
   slotId?: string;
   status: AttendanceStatus;
-  note?: string;
+  note?: string; // What was taught / class summary note!
+  isExtra?: boolean; // true for extra / makeup classes outside normal timetable
+  startTime?: string; // Optional "HH:MM"
   updatedAt: string;
 }
 

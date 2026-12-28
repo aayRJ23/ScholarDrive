@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedProgressBar, FadeSlideIn, KeyboardSafe } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SubjectDetailModal } from '../components/SubjectDetailModal';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton, SegmentedBar } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, SUBJECT_COLORS, useLayout } from '../theme/theme';
@@ -42,6 +43,8 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
   const [view, setView] = useState<'profiles' | 'timetable'>('profiles');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Subject | null>(null);
+  const [detailSubjectId, setDetailSubjectId] = useState<string | null>(null);
+  const [detailInitialTab, setDetailInitialTab] = useState<'history' | 'notes' | 'tasks'>('history');
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -210,6 +213,10 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                       styles.subCard,
                       { borderTopColor: s.color, borderTopWidth: 4 },
                     ]}
+                    onPress={() => {
+                      setDetailInitialTab('history');
+                      setDetailSubjectId(s.id);
+                    }}
                   >
                     <View style={styles.subTop}>
                       <View style={{ flex: 1 }}>
@@ -313,6 +320,32 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                         {s.syllabusNote}
                       </Text>
                     ) : null}
+                    <View style={styles.hubLinkRow}>
+                      <TouchableOpacity
+                        style={[styles.hubBtn, { backgroundColor: theme.surfaceAlt }]}
+                        onPress={() => {
+                          setDetailInitialTab('history');
+                          setDetailSubjectId(s.id);
+                        }}
+                      >
+                        <Ionicons name="time-outline" size={13} color={theme.primary} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary }}>
+                          History ({data.attendance.filter((a) => a.subjectId === s.id).length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.hubBtn, { backgroundColor: theme.surfaceAlt }]}
+                        onPress={() => {
+                          setDetailInitialTab('notes');
+                          setDetailSubjectId(s.id);
+                        }}
+                      >
+                        <Ionicons name="document-text-outline" size={13} color={theme.accent} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.accent }}>
+                          Notes ({data.notes.filter((n) => n.subjectId === s.id).length})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </Card>
                   </FadeSlideIn>
                 );
@@ -352,6 +385,14 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
         )}
         <View style={{ height: 30 }} />
       </ScrollView>
+
+      {/* Subject Hub Modal (Class History, Extra Classes, Subject Notes & Tasks) */}
+      <SubjectDetailModal
+        subject={data.subjects.find((x) => x.id === detailSubjectId) || null}
+        theme={theme}
+        initialTab={detailInitialTab}
+        onClose={() => setDetailSubjectId(null)}
+      />
 
       {/* Add/Edit Subject Modal */}
       <Modal visible={modalOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setModalOpen(false)}>
@@ -480,5 +521,15 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     marginBottom: 6,
+  },
+  hubLinkRow: { flexDirection: 'row', gap: 8, marginTop: 9 },
+  hubBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    borderRadius: 9,
   },
 });

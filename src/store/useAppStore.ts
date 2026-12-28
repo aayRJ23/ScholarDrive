@@ -107,8 +107,20 @@ interface AppStore {
   updateSubject: (id: string, patch: Partial<Subject>) => void;
   deleteSubject: (id: string) => void;
 
-  // Attendance
+  // Attendance & Class History
   markAttendance: (subjectId: string, date: string, status: AttendanceStatus, slotId?: string, note?: string) => void;
+  logClassSession: (entry: {
+    subjectId: string;
+    date: string;
+    status: AttendanceStatus;
+    isExtra?: boolean;
+    startTime?: string;
+    note?: string;
+  }) => void;
+  updateAttendance: (
+    id: string,
+    patch: Partial<Pick<AttendanceRecord, 'status' | 'note' | 'isExtra' | 'startTime' | 'date'>>
+  ) => void;
   deleteAttendance: (id: string) => void;
 
   // Homework
@@ -666,7 +678,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         };
       }),
 
-    // Attendance
+    // Attendance & Class History
     markAttendance: (subjectId, date, status, slotId, note) =>
       commit((prev) => {
         const now = new Date().toISOString();
@@ -675,12 +687,45 @@ export const useAppStore = create<AppStore>((set, get) => {
         );
         const nextList = [...prev.attendance];
         if (existingIdx >= 0) {
-          nextList[existingIdx] = { ...nextList[existingIdx], status, note, updatedAt: now };
+          const prevItem = nextList[existingIdx];
+          nextList[existingIdx] = {
+            ...prevItem,
+            status,
+            note: note !== undefined ? note : prevItem.note,
+            updatedAt: now,
+          };
         } else {
           nextList.push({ id: createId('att'), subjectId, date, slotId, status, note, updatedAt: now });
         }
         return { ...prev, attendance: nextList };
       }),
+    logClassSession: (entry) =>
+      commit((prev) => {
+        const now = new Date().toISOString();
+        const id = createId('att');
+        const newRec: AttendanceRecord = {
+          id,
+          subjectId: entry.subjectId,
+          date: entry.date,
+          slotId: entry.isExtra ? `extra_${id}` : `manual_${id}`,
+          status: entry.status,
+          isExtra: Boolean(entry.isExtra),
+          startTime: entry.startTime?.trim() || undefined,
+          note: entry.note?.trim() || undefined,
+          updatedAt: now,
+        };
+        return {
+          ...prev,
+          attendance: [newRec, ...prev.attendance],
+        };
+      }),
+    updateAttendance: (id, patch) =>
+      commit((prev) => ({
+        ...prev,
+        attendance: prev.attendance.map((a) =>
+          a.id === id ? { ...a, ...patch, updatedAt: new Date().toISOString() } : a
+        ),
+      })),
     deleteAttendance: (id) =>
       commit((prev) => ({
         ...prev,
