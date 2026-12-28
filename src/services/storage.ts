@@ -3,10 +3,10 @@ import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
 import { PersistedData, SyncState } from '../types/models';
 import { safeJsonParse } from '../utils/id';
 
-// Schema v3 keys — full scratch reset (wipes ALL v1/v2 dummy content, cached users & old Drive links!)
-const DATA_KEY = '@scholardrive/data_v3';
-const BACKUP_KEY = '@scholardrive/data_backup_v3';
-const SYNC_META_KEY = '@scholardrive/sync_meta_v3';
+// Schema v4 keys — wipes ALL prior v1/v2/v3 data, cached users & old Drive links for a 100% clean scratch start!
+const DATA_KEY = '@scholardrive/data_v4';
+const BACKUP_KEY = '@scholardrive/data_backup_v4';
+const SYNC_META_KEY = '@scholardrive/sync_meta_v4';
 
 const LEGACY_KEYS = [
   '@scholardrive/data_v1',
@@ -15,6 +15,9 @@ const LEGACY_KEYS = [
   '@scholardrive/data_v2',
   '@scholardrive/data_backup_v2',
   '@scholardrive/sync_meta_v2',
+  '@scholardrive/data_v3',
+  '@scholardrive/data_backup_v3',
+  '@scholardrive/sync_meta_v3',
 ];
 
 let legacyCleanupPromise: Promise<void> | null = null;

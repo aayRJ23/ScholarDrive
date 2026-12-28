@@ -33,6 +33,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
   const logout = useAppStore((s) => s.logout);
   const disconnectGoogleAccount = useAppStore((s) => s.disconnectGoogleAccount);
+  const wipeDriveAndDisconnect = useAppStore((s) => s.wipeDriveAndDisconnect);
   const syncNow = useAppStore((s) => s.syncNow);
   const cleanConflictFiles = useAppStore((s) => s.cleanConflictFiles);
   const exportFullJson = useAppStore((s) => s.exportFullJson);
@@ -47,6 +48,13 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
   const [cleaningBtn, setCleaningBtn] = useState(false);
+  const [wipingBtn, setWipingBtn] = useState(false);
+
+  // Sync profile inputs whenever fresh data is fetched from Google Drive or wiped on logout.
+  React.useEffect(() => {
+    setName(data.settings.userName);
+    setInst(data.settings.institutionLabel);
+  }, [data.settings.userName, data.settings.institutionLabel]);
 
   // Sync the input cleanly whenever the signed-in Google account changes:
   // A NEW Google account ALWAYS starts with an EMPTY Client ID box!
@@ -120,6 +128,26 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
     showToast(res.message);
   };
 
+  const handleWipeDrive = () => {
+    Alert.alert(
+      'Delete All Drive Files & Disconnect?',
+      'This PERMANENTLY deletes the ScholarDrive folder & all db_sync files from your Google Drive (other Drive files are untouched), clears all local cache, and logs you out.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Drive & Reset',
+          style: 'destructive',
+          onPress: async () => {
+            setWipingBtn(true);
+            const res = await wipeDriveAndDisconnect();
+            setWipingBtn(false);
+            if (!res.ok) showToast(res.message);
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
@@ -190,15 +218,15 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                 <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
                   <PrimaryButton
                     theme={theme}
-                    label={syncingBtn ? 'Syncing...' : 'Sync Now'}
-                    icon="sync"
+                    label={syncingBtn ? 'Fetching...' : 'Fetch / Sync Drive'}
+                    icon="cloud-download-outline"
                     onPress={handleManualSync}
                     disabled={syncingBtn}
                     style={{ flex: 1 }}
                   />
                   <PrimaryButton
                     theme={theme}
-                    label="Unlink Drive"
+                    label="Unlink"
                     variant="secondary"
                     onPress={disconnectGoogleAccount}
                   />
@@ -210,6 +238,15 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                   variant="secondary"
                   onPress={handleCleanConflicts}
                   disabled={cleaningBtn}
+                  style={{ marginBottom: 8 }}
+                />
+                <PrimaryButton
+                  theme={theme}
+                  label={wipingBtn ? 'Deleting from Drive...' : 'Delete Drive Files & Disconnect'}
+                  icon="trash-bin-outline"
+                  variant="danger"
+                  onPress={handleWipeDrive}
+                  disabled={wipingBtn}
                   style={{ marginBottom: 8 }}
                 />
               </>
@@ -254,16 +291,18 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
             <PrimaryButton
               theme={theme}
-              label="Log Out / Switch Google Account"
+              label="Log Out & Clear Local Cache"
               icon="log-out-outline"
               variant="danger"
               onPress={() =>
                 Alert.alert(
-                  'Log Out?',
-                  'Your local notes & timetable stay safe on this device. You can sign in with any Google account or Guest anytime.',
+                  'Log Out & Clear Cache?',
+                  sync.pendingChanges > 0
+                    ? `You have ${sync.pendingChanges} unsynced local change(s). Logging out deletes all local cache, cached accounts & Drive links on this device. Saved Drive files remain safe.`
+                    : 'Logging out deletes all local cache, cached accounts & Drive links on this device. Your saved files in Google Drive stay safe and will be fetched again next time you connect.',
                   [
                     { text: 'Cancel', style: 'cancel' },
-                    { text: 'Log Out', style: 'destructive', onPress: () => logout() },
+                    { text: 'Log Out & Wipe Cache', style: 'destructive', onPress: () => logout() },
                   ]
                 )
               }
@@ -290,16 +329,16 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
             />
             <PrimaryButton
               theme={theme}
-              label="Log Out of Guest Mode"
+              label="Log Out & Clear Guest Cache"
               icon="log-out-outline"
               variant="secondary"
               onPress={() =>
                 Alert.alert(
-                  'Exit Guest Mode?',
-                  'Return to the Sign-In screen? Your local data stays safe on this device.',
+                  'Log Out of Guest Mode?',
+                  'Logging out permanently deletes all local guest cache on this device and returns to the Sign-In screen.',
                   [
                     { text: 'Cancel', style: 'cancel' },
-                    { text: 'Log Out', style: 'destructive', onPress: () => logout() },
+                    { text: 'Log Out & Wipe Cache', style: 'destructive', onPress: () => logout() },
                   ]
                 )
               }

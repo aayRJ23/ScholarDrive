@@ -259,6 +259,101 @@ export async function cleanupLegacyConflictFiles(
 }
 
 /**
+ * Permanently deletes all ScholarDrive-created files AND the `ScholarDrive` folder tree from Google Drive.
+ * Safe by design: least-privilege `drive.file` scope ONLY exposes files created by ScholarDrive itself.
+ */
+export async function deleteAllScholarDriveDataFromDrive(
+  account: GoogleAccountInfo
+): Promise<{ deletedCount: number }> {
+  const deleteOrTrash = async (id: string) => {
+    try {
+      await driveFetch(`${DRIVE_API}/files/${id}`, account.accessToken, { method: 'DELETE' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'GOOGLE_TOKEN_EXPIRED') throw err;
+      await driveFetch(`${DRIVE_API}/files/${id}`, account.accessToken, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true }),
+      }).catch(() => {});
+    }
+  };
+
+  const listAll = async (query: string): Promise<{ id: string; name: string; mimeType?: string }[]> => {
+    const out: { id: string; name: string; mimeType?: string }[] = [];
+    let pageToken: string | undefined;
+    const encoded = encodeURIComponent(query);
+    do {
+      const tokenPart = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const res = await driveFetch(
+        `${DRIVE_API}/files?q=${encoded}&fields=nextPageToken,files(id,name,mimeType)&pageSize=100${tokenPart}`,
+        account.accessToken
+      );
+      const json = (await res.json()) as {
+        nextPageToken?: string;
+        files?: { id: string; name: string; mimeType?: string }[];
+      };
+      out.push(...(json.files || []));
+      pageToken = json.nextPageToken;
+    } while (pageToken);
+    return out;
+  };
+
+  let deletedCount = 0;
+  const seenFiles = new Set<string>();
+  const foldersToDelete: string[] = [];
+
+  // 1. Find all ScholarDrive root folders & delete everything inside them first
+  const rootFolders = await listAll(
+    `name = '${ROOT_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  );
+  for (const folder of rootFolders) {
+    const children = await listAll(`'${folder.id}' in parents and trashed = false`);
+    for (const child of children) {
+      if (child.mimeType === 'application/vnd.google-apps.folder') {
+        const grandChildren = await listAll(`'${child.id}' in parents and trashed = false`);
+        for (const gc of grandChildren) {
+          if (!seenFiles.has(gc.id)) {
+            await deleteOrTrash(gc.id);
+            seenFiles.add(gc.id);
+            deletedCount++;
+          }
+        }
+        foldersToDelete.push(child.id);
+      } else if (!seenFiles.has(child.id)) {
+        await deleteOrTrash(child.id);
+        seenFiles.add(child.id);
+        deletedCount++;
+      }
+    }
+    foldersToDelete.push(folder.id);
+  }
+
+  // 2. Also remove any stray ScholarDrive sync/backup/conflict files created outside the folder
+  const strayFiles = await listAll(
+    `(name = '${SYNC_FILENAME}' or name = '${BACKUP_FILENAME}' or name contains 'db_sync_conflict_') and trashed = false`
+  );
+  for (const file of strayFiles) {
+    if (!seenFiles.has(file.id)) {
+      await deleteOrTrash(file.id);
+      seenFiles.add(file.id);
+      deletedCount++;
+    }
+  }
+
+  // 3. Finally delete subfolders and root `ScholarDrive` folder(s)
+  for (const fid of foldersToDelete) {
+    if (!seenFiles.has(fid)) {
+      await deleteOrTrash(fid);
+      seenFiles.add(fid);
+      deletedCount++;
+    }
+  }
+
+  return { deletedCount };
+}
+
+/**
  * Deterministic timestamp-based merge so offline edits from iPhone + iPad merge cleanly into ONE `db_sync.json`!
  */
 export function mergePersistedData(local: PersistedData, remote: PersistedData): {

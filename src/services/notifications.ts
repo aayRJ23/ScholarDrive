@@ -39,6 +39,14 @@ export async function cancelNotification(notificationId?: string): Promise<void>
   }
 }
 
+export async function cancelAllScheduledNotifications(): Promise<void> {
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  } catch {
+    // ignore errors when clearing notifications on logout/wipe
+  }
+}
+
 export async function scheduleReminderNotification(reminder: Reminder): Promise<string | undefined> {
   if (!reminder.enabled) return undefined;
   try {

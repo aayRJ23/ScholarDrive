@@ -26,12 +26,14 @@ export function StatusBanner({ theme, sync, onPress }: Props) {
     bg = theme.primarySoft;
     fg = theme.primary;
     icon = 'sync-outline';
-    text = 'Syncing with Google Drive...';
+    text = 'Fetching / syncing with Google Drive...';
   } else if (sync.status === 'error') {
     bg = theme.dangerSoft;
     fg = theme.danger;
     icon = 'alert-circle-outline';
-    text = `Sync issue — tap to fix (${sync.pendingChanges} queued locally)`;
+    text = sync.lastError?.toLowerCase().includes('expired')
+      ? 'Drive session expired — tap to reconnect & fetch'
+      : `Sync issue — tap to fix (${sync.pendingChanges} queued locally)`;
   } else if (sync.status === 'synced' && sync.account?.driveConnected) {
     bg = theme.successSoft;
     fg = theme.success;

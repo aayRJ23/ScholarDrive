@@ -2,12 +2,17 @@ import { create } from 'zustand';
 import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
 import {
   cleanupLegacyConflictFiles,
+  deleteAllScholarDriveDataFromDrive,
   downloadSyncDataFromDrive,
   mergePersistedData,
   saveSingleBackupOnDrive,
   uploadSyncDataToDrive,
 } from '../services/googleDrive';
-import { cancelNotification, scheduleReminderNotification } from '../services/notifications';
+import {
+  cancelAllScheduledNotifications,
+  cancelNotification,
+  scheduleReminderNotification,
+} from '../services/notifications';
 import {
   clearAllLocalData,
   clearAllSyncMeta,
@@ -38,6 +43,20 @@ import { createId, safeJsonParse } from '../utils/id';
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
+function hasUserContent(d: PersistedData): boolean {
+  return (
+    d.subjects.length > 0 ||
+    d.attendance.length > 0 ||
+    d.homework.length > 0 ||
+    d.reminders.length > 0 ||
+    d.calendarEvents.length > 0 ||
+    d.notes.length > 0 ||
+    d.voiceMemos.length > 0 ||
+    d.vaultDocs.length > 0 ||
+    d.timerSessions.length > 0
+  );
+}
+
 interface AppStore {
   hydrated: boolean;
   activeTab: TabKey;
@@ -65,6 +84,7 @@ interface AppStore {
   switchGoogleAccount: () => Promise<void>;
   logout: () => Promise<void>;
   disconnectGoogleAccount: () => Promise<void>;
+  wipeDriveAndDisconnect: () => Promise<{ ok: boolean; message: string }>;
   syncNow: (reason?: string) => Promise<{ ok: boolean; message: string }>;
   cleanConflictFiles: () => Promise<{ ok: boolean; message: string }>;
 
@@ -179,6 +199,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         loadSyncMeta(),
       ]);
       const hasDrive = Boolean(syncMeta.account?.driveConnected);
+      const tokenExpired =
+        hasDrive && Boolean(syncMeta.account?.expiresAt && syncMeta.account.expiresAt <= Date.now() + 30_000);
       set((s) => ({
         hydrated: true,
         data,
@@ -190,9 +212,22 @@ export const useAppStore = create<AppStore>((set, get) => {
           redirectUriOverride:
             syncMeta.redirectUriOverride || 'https://auth.expo.io/@aayushraj23/scholardrive',
           pendingChanges: syncMeta.pendingChanges ?? 0,
-          status: !s.sync.isOnline ? 'offline' : hasDrive ? 'synced' : 'local_only',
+          lastError: tokenExpired
+            ? 'Google session expired — reconnect Drive to fetch latest data.'
+            : syncMeta.lastError,
+          status: !s.sync.isOnline
+            ? 'offline'
+            : hasDrive
+              ? tokenExpired
+                ? 'error'
+                : 'syncing'
+              : 'local_only',
         },
       }));
+      // Drive-first fetching: immediately pull fresh data from Google Drive when linked & online!
+      if (hasDrive && get().sync.isOnline && !tokenExpired) {
+        get().syncNow('fetch').catch(() => {});
+      }
     },
 
     setOnline: (isOnline) => {
@@ -304,22 +339,32 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     switchGoogleAccount: async () => {
-      // IMPORTANT: Keep per-email `savedDriveLinks` isolated & clear global `googleClientIdWeb`
-      // so a NEW Google user ALWAYS sees an EMPTY Client ID input box!
+      // Logout ALWAYS wipes all local cache, cached users, tokens & Drive links cleanly!
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      await cancelAllScheduledNotifications();
+      await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
+      const fresh = buildDefaultData();
       set((s) => ({
+        data: fresh,
         vaultUnlocked: false,
         activeTab: 'today',
         sync: {
-          ...s.sync,
+          status: s.sync.isOnline ? 'local_only' : 'offline',
+          pendingChanges: 0,
+          isOnline: s.sync.isOnline,
           authCompleted: false,
           account: undefined,
           googleClientIdWeb: undefined,
-          status: s.sync.isOnline ? 'local_only' : 'offline',
+          savedDriveLinks: {},
+          lastSyncedAt: undefined,
           lastError: undefined,
+          redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
         },
       }));
-      await saveSyncMeta(get().sync);
-      get().showToast('Logged out. Each Google account keeps its own Drive link.');
+      get().showToast('Logged out & local cache cleared.');
     },
 
     logout: async () => {
@@ -344,7 +389,59 @@ export const useAppStore = create<AppStore>((set, get) => {
         };
       });
       await saveSyncMeta(get().sync);
-      get().showToast('Google Drive unlinked. Your Google login & local data stay safe.');
+      get().showToast('Google Drive unlinked.');
+    },
+
+    wipeDriveAndDisconnect: async () => {
+      const { sync } = get();
+      if (!sync.isOnline) {
+        return { ok: false, message: 'Connect to internet to delete files from Google Drive.' };
+      }
+      if (!sync.account || !sync.account.driveConnected) {
+        return { ok: false, message: 'Google Drive is not linked.' };
+      }
+      set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));
+      try {
+        const { deletedCount } = await deleteAllScholarDriveDataFromDrive(sync.account);
+        if (syncTimer) {
+          clearTimeout(syncTimer);
+          syncTimer = null;
+        }
+        await cancelAllScheduledNotifications();
+        await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
+        const fresh = buildDefaultData();
+        set((s) => ({
+          data: fresh,
+          vaultUnlocked: false,
+          activeTab: 'today',
+          sync: {
+            status: s.sync.isOnline ? 'local_only' : 'offline',
+            pendingChanges: 0,
+            isOnline: s.sync.isOnline,
+            authCompleted: false,
+            account: undefined,
+            googleClientIdWeb: undefined,
+            savedDriveLinks: {},
+            lastSyncedAt: undefined,
+            lastError: undefined,
+            redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
+          },
+        }));
+        const msg =
+          deletedCount > 0
+            ? `Deleted ${deletedCount} Drive item${deletedCount === 1 ? '' : 's'} & cleared local cache.`
+            : 'No ScholarDrive files found on Drive. Local cache cleared.';
+        get().showToast(msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : 'Could not wipe Drive files';
+        const friendly =
+          rawMsg === 'GOOGLE_TOKEN_EXPIRED'
+            ? 'Google session expired — reconnect Drive once, then tap Delete Drive Files.'
+            : rawMsg;
+        set((s) => ({ sync: { ...s.sync, status: 'error', lastError: friendly } }));
+        return { ok: false, message: friendly };
+      }
     },
 
     syncNow: async (reason) => {
@@ -355,45 +452,71 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       if (!sync.account || !sync.account.driveConnected) {
         set((s) => ({ sync: { ...s.sync, status: 'local_only' } }));
-        return { ok: false, message: 'Tap "Connect Google Drive" to enable cloud sync.' };
+        return { ok: false, message: 'Tap "Connect Google Drive" to fetch & sync.' };
       }
 
       set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));
       try {
+        // 1. ALWAYS fetch latest data from Google Drive first!
         const remoteRes = await downloadSyncDataFromDrive(sync.account);
         let finalData = data;
+        let shouldUpload = false;
         let note = '';
 
+        const localHasData = hasUserContent(data);
+        const localHasPending = sync.pendingChanges > 0;
+
         if (remoteRes.parseError) {
-          // Remote JSON was corrupt — save ONE overwritten backup before replacing db_sync.json in place.
           await saveSingleBackupOnDrive(
             { ...sync.account, rootFolderId: remoteRes.rootFolderId },
             data
           ).catch(() => {});
+          shouldUpload = localHasData;
           note = ' (Recovered corrupt file)';
         } else if (remoteRes.data) {
-          // Deterministically merge item-by-item and ALWAYS update the single db_sync.json in place!
-          const { merged } = mergePersistedData(data, remoteRes.data);
-          finalData = merged;
+          if ((reason === 'fetch' || reason === 'connect') && (!localHasPending || !localHasData)) {
+            // Drive-first render: load Drive data directly as source of truth!
+            finalData = remoteRes.data;
+            shouldUpload = false;
+          } else if (!localHasPending && reason === 'manual') {
+            // Pure manual fetch when nothing changed locally
+            finalData = remoteRes.data;
+            shouldUpload = false;
+          } else {
+            // Merge local offline edits with remote and PATCH the single db_sync.json in place
+            const { merged } = mergePersistedData(data, remoteRes.data);
+            finalData = merged;
+            shouldUpload = true;
+          }
           await savePersistedData(finalData);
+        } else if (localHasData || localHasPending) {
+          // Remote file doesn't exist yet, upload local items once
+          shouldUpload = true;
         }
 
-        const uploadRes = await uploadSyncDataToDrive(
-          {
-            ...sync.account,
-            rootFolderId: remoteRes.rootFolderId,
-            syncFileId: remoteRes.syncFileId,
-          },
-          finalData
-        );
+        let rootFolderId = remoteRes.rootFolderId;
+        let syncFileId = remoteRes.syncFileId;
 
-        // On connect or manual sync, automatically tidy up any legacy db_sync_conflict_* spam files.
+        if (shouldUpload) {
+          const uploadRes = await uploadSyncDataToDrive(
+            {
+              ...sync.account,
+              rootFolderId,
+              syncFileId,
+            },
+            finalData
+          );
+          rootFolderId = uploadRes.rootFolderId;
+          syncFileId = uploadRes.syncFileId;
+        }
+
+        // On connect or manual sync, tidy up any legacy db_sync_conflict_* files automatically
         let cleaned = 0;
         if (reason === 'manual' || reason === 'connect') {
           const cleanRes = await cleanupLegacyConflictFiles({
             ...sync.account,
-            rootFolderId: uploadRes.rootFolderId,
-          }).catch(() => ({ rootFolderId: uploadRes.rootFolderId, trashedCount: 0 }));
+            rootFolderId,
+          }).catch(() => ({ rootFolderId, trashedCount: 0 }));
           cleaned = cleanRes.trashedCount;
         }
         if (cleaned > 0) {
@@ -413,25 +536,31 @@ export const useAppStore = create<AppStore>((set, get) => {
             ...prevLinks,
             [emailKey]: {
               clientId: prevLinks[emailKey]?.clientId || get().sync.googleClientIdWeb || '',
-              rootFolderId: uploadRes.rootFolderId,
-              syncFileId: uploadRes.syncFileId,
+              rootFolderId,
+              syncFileId,
               lastSyncedAt: nowIso,
             },
           },
           account: {
             ...sync.account,
-            rootFolderId: uploadRes.rootFolderId,
-            syncFileId: uploadRes.syncFileId,
+            rootFolderId,
+            syncFileId,
           },
         };
         set({ data: finalData, sync: updatedSync });
         await saveSyncMeta(updatedSync);
-        return { ok: true, message: `Updated db_sync.json in ScholarDrive/${note}.` };
+
+        const baseMsg = shouldUpload
+          ? 'Saved & synced to ScholarDrive/db_sync.json'
+          : remoteRes.data
+            ? 'Fetched latest data from Google Drive'
+            : 'Drive connected (empty — ready from scratch)';
+        return { ok: true, message: `${baseMsg}${note}.` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Sync failed';
         const friendly =
           msg === 'GOOGLE_TOKEN_EXPIRED'
-            ? 'Google session expired — reconnect in Settings.'
+            ? 'Google session expired — reconnect in Settings to fetch Drive.'
             : msg;
         set((s) => ({
           sync: { ...s.sync, status: 'error', lastError: friendly },
@@ -801,9 +930,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         clearTimeout(syncTimer);
         syncTimer = null;
       }
+      await cancelAllScheduledNotifications();
       await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
       const fresh = buildDefaultData();
-      await savePersistedData(fresh);
       set((s) => ({
         data: fresh,
         vaultUnlocked: false,
@@ -819,7 +948,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
         },
       }));
-      get().showToast('Factory reset complete. Starting 100% from scratch.');
+      get().showToast('Factory reset complete. Zero cache & zero accounts left.');
     },
   };
 });
