@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useRef } from 'react';
 import {
-  Alert,
   Animated,
   PanResponder,
   Pressable,
@@ -27,8 +26,8 @@ export interface DockGridItem {
 }
 
 const ROW_HEIGHT = 72;
-const EXTRA_ROWS_COUNT = 2; // Row 2 + Row 3 emerge right beneath Row 1!
-const EXTRA_HEIGHT = ROW_HEIGHT * EXTRA_ROWS_COUNT; // 144px hidden below when collapsed
+const EXTRA_ROWS_COUNT = 1; // Clean zero-redundancy 2-row dock (Row 1 core tabs + Row 2 unique tools!)
+const EXTRA_HEIGHT = ROW_HEIGHT * EXTRA_ROWS_COUNT; // 72px hidden below when collapsed
 
 /**
  * Ultra-smooth 60/120fps GPU-accelerated bottom navbar (`useNativeDriver: true`).
@@ -48,12 +47,8 @@ export function MapsDockAndSheet({
   onOpenSettings,
   onOpenSearch,
   onOpenCapture,
-  onQuickAction,
+  onOpenMentor,
   onToggleTheme,
-  onTestAlert,
-  onCopyBackup,
-  onLogout,
-  isGuest,
   currentThemeMode,
 }: {
   theme: AppTheme;
@@ -64,12 +59,8 @@ export function MapsDockAndSheet({
   onOpenSettings: () => void;
   onOpenSearch: () => void;
   onOpenCapture: () => void;
-  onQuickAction: (action: 'reminders' | 'notes' | 'voice' | 'vault_ids') => void;
+  onOpenMentor: () => void;
   onToggleTheme: () => void;
-  onTestAlert: () => void;
-  onCopyBackup: () => void;
-  onLogout: () => void;
-  isGuest: boolean;
   currentThemeMode: ThemeId;
 }) {
   const insets = useSafeAreaInsets();
@@ -78,7 +69,7 @@ export function MapsDockAndSheet({
   // GPU-only translateY: EXTRA_HEIGHT = collapsed (only Row 1 visible), 0 = fully expanded (all 3 rows visible)
   const translateY = useRef(new Animated.Value(expanded ? 0 : EXTRA_HEIGHT)).current;
   const startOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
-  const lastDetent = useRef<number>(expanded ? 0 : 2);
+  const lastDetent = useRef<number>(expanded ? 0 : 1);
 
   useEffect(() => {
     Animated.spring(translateY, {
@@ -105,9 +96,9 @@ export function MapsDockAndSheet({
         if (raw < 0) next = raw * 0.16;
         else if (raw > EXTRA_HEIGHT) next = EXTRA_HEIGHT + (raw - EXTRA_HEIGHT) * 0.16;
         translateY.setValue(next);
-        // Subtle Apple-style detent haptic as you cross each row!
+        // Subtle Apple-style detent haptic as you cross halfway!
         const clamped = Math.max(0, Math.min(EXTRA_HEIGHT, raw));
-        const detent = clamped < ROW_HEIGHT * 0.5 ? 0 : clamped < ROW_HEIGHT * 1.4 ? 1 : 2;
+        const detent = clamped < EXTRA_HEIGHT * 0.5 ? 0 : 1;
         if (detent !== lastDetent.current) {
           lastDetent.current = detent;
           Haptics.selectionAsync().catch(() => {});
@@ -115,13 +106,11 @@ export function MapsDockAndSheet({
       },
       onPanResponderRelease: (_, g) => {
         const pos = Math.max(0, Math.min(EXTRA_HEIGHT, startOffset.current + g.dy));
-        // Gentle velocity-aware snap: Row 1 / Row 2 / Full Row 3
+        // Clean velocity-aware snap: Collapsed (Row 1) or Expanded (Row 1 + Row 2)
         let target: number;
         if (g.vy < -0.45) target = 0;
         else if (g.vy > 0.45) target = EXTRA_HEIGHT;
-        else if (pos < ROW_HEIGHT * 0.45) target = 0;
-        else if (pos < ROW_HEIGHT * 1.35) target = ROW_HEIGHT;
-        else target = EXTRA_HEIGHT;
+        else target = pos < EXTRA_HEIGHT * 0.5 ? 0 : EXTRA_HEIGHT;
 
         Haptics.impactAsync(
           target < EXTRA_HEIGHT ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Soft
@@ -144,15 +133,10 @@ export function MapsDockAndSheet({
     outputRange: [0.35, 0],
     extrapolate: 'clamp',
   });
-  // Strictly hide Rows 2 & 3 when collapsed so ONLY Row 1 is ever visible!
+  // Strictly hide Row 2 when collapsed so ONLY Row 1 is ever visible!
   const row2Opacity = translateY.interpolate({
-    inputRange: [ROW_HEIGHT * 0.4, EXTRA_HEIGHT - 12, EXTRA_HEIGHT],
+    inputRange: [0, EXTRA_HEIGHT * 0.75, EXTRA_HEIGHT],
     outputRange: [1, 0.25, 0],
-    extrapolate: 'clamp',
-  });
-  const row3Opacity = translateY.interpolate({
-    inputRange: [0, ROW_HEIGHT * 0.65, ROW_HEIGHT],
-    outputRange: [1, 0.2, 0],
     extrapolate: 'clamp',
   });
 
@@ -171,19 +155,11 @@ export function MapsDockAndSheet({
     { key: 'vault', label: 'Vault', icon: 'folder-outline', activeIcon: 'folder', isActive: activeTab === 'vault', onPress: () => closeAnd(() => onSelectTab('vault')) },
   ];
 
-  // ROW 2 — Same 5-column pattern revealed directly below Row 1!
+  // ROW 2 — 5 UNIQUE Power Actions (ZERO overlap with Row 1 screens!)
   const row2: DockGridItem[] = [
-    { key: 'reminders', label: 'Alerts', icon: 'alarm-outline', tint: theme.warning, onPress: () => closeAnd(() => onQuickAction('reminders')) },
-    { key: 'notes', label: 'Notes', icon: 'document-text-outline', tint: theme.primary, onPress: () => closeAnd(() => onQuickAction('notes')) },
-    { key: 'voice', label: 'Voice', icon: 'mic-outline', tint: theme.accent, onPress: () => closeAnd(() => onQuickAction('voice')) },
+    { key: 'mentor', label: 'Mentor', icon: 'sparkles-outline', tint: theme.accent, onPress: () => closeAnd(onOpenMentor) },
     { key: 'search', label: 'Search', icon: 'search-outline', tint: theme.textSecondary, onPress: () => closeAnd(onOpenSearch) },
     { key: 'add', label: 'Quick +', icon: 'add-circle-outline', tint: theme.primary, onPress: () => closeAnd(onOpenCapture) },
-  ];
-
-  // ROW 3 — Same 5-column pattern revealed below Row 2!
-  const row3: DockGridItem[] = [
-    { key: 'settings', label: 'Drive', icon: 'cloud-outline', activeIcon: 'cloud', isActive: activeTab === 'settings', tint: theme.primary, onPress: () => closeAnd(onOpenSettings) },
-    { key: 'ids', label: 'ID Vault', icon: 'shield-checkmark-outline', tint: theme.success, onPress: () => closeAnd(() => onQuickAction('vault_ids')) },
     {
       key: 'theme',
       label: (THEME_OPTIONS.find((x) => x.id === currentThemeMode)?.label || 'Theme').split(' ')[0],
@@ -194,30 +170,7 @@ export function MapsDockAndSheet({
         onToggleTheme();
       },
     },
-    { key: 'backup', label: 'Backup', icon: 'copy-outline', onPress: () => closeAnd(onCopyBackup) },
-    {
-      key: 'logout',
-      label: isGuest ? 'Exit Guest' : 'Log Out',
-      icon: 'log-out-outline',
-      danger: true,
-      onPress: () => {
-        Alert.alert(
-          isGuest ? 'Log Out of Guest Mode?' : 'Log Out?',
-          'Returns to the Sign-In screen. Your local data stays safe on this device.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Log Out',
-              style: 'destructive',
-              onPress: () => {
-                onSetExpanded(false);
-                onLogout();
-              },
-            },
-          ]
-        );
-      },
-    },
+    { key: 'settings', label: 'Settings', icon: 'settings-outline', activeIcon: 'settings', isActive: activeTab === 'settings', tint: theme.textSecondary, onPress: () => closeAnd(onOpenSettings) },
   ];
 
   const renderGridRow = (items: DockGridItem[], showDivider = false) => (
@@ -308,12 +261,9 @@ export function MapsDockAndSheet({
         {/* Row 1: Primary 5 tabs (always visible, moves UP as you pull!) */}
         {renderGridRow(row1, false)}
 
-        {/* Rows 2 & 3: Hidden at opacity 0 when collapsed, glide smoothly into view when dragged UP! */}
+        {/* Row 2: Hidden at opacity 0 when collapsed, glides smoothly into view when dragged UP! */}
         <Animated.View style={{ opacity: row2Opacity }} pointerEvents={expanded ? 'auto' : 'none'}>
           {renderGridRow(row2, true)}
-        </Animated.View>
-        <Animated.View style={{ opacity: row3Opacity }} pointerEvents={expanded ? 'auto' : 'none'}>
-          {renderGridRow(row3, true)}
         </Animated.View>
       </Animated.View>
     </View>

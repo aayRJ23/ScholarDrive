@@ -1,6 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
@@ -29,7 +28,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SubjectsScreen } from './src/screens/SubjectsScreen';
 import { TodayScreen } from './src/screens/TodayScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
-import { initNotifications, sendInstantTestNotification } from './src/services/notifications';
+import { initNotifications } from './src/services/notifications';
 import { useAppStore } from './src/store/useAppStore';
 import { useAppTheme, useLayout, THEME_OPTIONS } from './src/theme/theme';
 import { TabKey } from './src/types/models';
@@ -62,8 +61,6 @@ function MainShell() {
   const themePref = useAppStore((s) => s.data.settings.theme);
   const sync = useAppStore((s) => s.sync);
   const updateSettings = useAppStore((s) => s.updateSettings);
-  const exportFullJson = useAppStore((s) => s.exportFullJson);
-  const logout = useAppStore((s) => s.logout);
   const showToast = useAppStore((s) => s.showToast);
   const toastMessage = useAppStore((s) => s.toastMessage);
   const clearToast = useAppStore((s) => s.clearToast);
@@ -177,36 +174,11 @@ function MainShell() {
     );
   };
 
-  const handleQuickAction = (action: 'reminders' | 'notes' | 'voice' | 'vault_ids') => {
-    if (action === 'reminders') {
-      setFocusSubTab('reminders');
-      switchTab('focus');
-    } else if (action === 'notes') {
-      setVaultSubSection('notes');
-      switchTab('vault');
-    } else if (action === 'voice') {
-      setVaultSubSection('voice');
-      switchTab('vault');
-    } else {
-      setVaultSubSection('vault');
-      switchTab('vault');
-    }
-  };
-
   const handleToggleTheme = () => {
     const idx = THEME_OPTIONS.findIndex((t) => t.id === themePref);
     const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
     updateSettings({ theme: next.id });
     showToast(`Theme: ${next.label} (${next.tagline})`);
-  };
-
-  const handleTestAlert = async () => {
-    await sendInstantTestNotification().catch(() => {});
-  };
-
-  const handleCopyBackup = async () => {
-    await Clipboard.setStringAsync(exportFullJson());
-    showToast('Backup JSON copied to clipboard!');
   };
 
   const dockNode = (
@@ -219,12 +191,8 @@ function MainShell() {
       onOpenSettings={() => switchTab('settings')}
       onOpenSearch={() => setSearchOpen(true)}
       onOpenCapture={() => setCaptureOpen(true)}
-      onQuickAction={handleQuickAction}
+      onOpenMentor={() => openMentor()}
       onToggleTheme={handleToggleTheme}
-      onTestAlert={handleTestAlert}
-      onCopyBackup={handleCopyBackup}
-      onLogout={() => logout()}
-      isGuest={!sync.account}
       currentThemeMode={themePref}
     />
   );
