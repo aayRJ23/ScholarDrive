@@ -149,7 +149,13 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        scrollEventThrottle={16}
+        contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
+      >
         <ScreenHeader
           theme={theme}
           title="Calendar"

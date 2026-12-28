@@ -77,24 +77,16 @@ export function MapsDockAndSheet({
 
   // GPU-only translateY: EXTRA_HEIGHT = collapsed (only Row 1 visible), 0 = fully expanded (all 3 rows visible)
   const translateY = useRef(new Animated.Value(expanded ? 0 : EXTRA_HEIGHT)).current;
-  const currentOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
   const startOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
   const lastDetent = useRef<number>(expanded ? 0 : 2);
-
-  useEffect(() => {
-    const listener = translateY.addListener(({ value }) => {
-      currentOffset.current = value;
-    });
-    return () => translateY.removeListener(listener);
-  }, [translateY]);
 
   useEffect(() => {
     Animated.spring(translateY, {
       toValue: expanded ? 0 : EXTRA_HEIGHT,
       useNativeDriver: true,
-      damping: 24,
-      stiffness: 240,
-      mass: 0.85,
+      damping: 26,
+      stiffness: 290,
+      mass: 0.78,
     }).start();
   }, [expanded, translateY]);
 
@@ -107,11 +99,14 @@ export function MapsDockAndSheet({
         });
       },
       onPanResponderMove: (_, g) => {
-        // 1:1 finger tracking — moves UP literally as far as your finger pulls!
+        // 1:1 finger tracking with real iOS rubber-band resistance at both edges!
         const raw = startOffset.current + g.dy;
-        const clamped = Math.max(0, Math.min(EXTRA_HEIGHT, raw));
-        translateY.setValue(clamped);
+        let next = raw;
+        if (raw < 0) next = raw * 0.16;
+        else if (raw > EXTRA_HEIGHT) next = EXTRA_HEIGHT + (raw - EXTRA_HEIGHT) * 0.16;
+        translateY.setValue(next);
         // Subtle Apple-style detent haptic as you cross each row!
+        const clamped = Math.max(0, Math.min(EXTRA_HEIGHT, raw));
         const detent = clamped < ROW_HEIGHT * 0.5 ? 0 : clamped < ROW_HEIGHT * 1.4 ? 1 : 2;
         if (detent !== lastDetent.current) {
           lastDetent.current = detent;
@@ -122,8 +117,8 @@ export function MapsDockAndSheet({
         const pos = Math.max(0, Math.min(EXTRA_HEIGHT, startOffset.current + g.dy));
         // Gentle velocity-aware snap: Row 1 / Row 2 / Full Row 3
         let target: number;
-        if (g.vy < -0.5) target = 0;
-        else if (g.vy > 0.5) target = EXTRA_HEIGHT;
+        if (g.vy < -0.45) target = 0;
+        else if (g.vy > 0.45) target = EXTRA_HEIGHT;
         else if (pos < ROW_HEIGHT * 0.45) target = 0;
         else if (pos < ROW_HEIGHT * 1.35) target = ROW_HEIGHT;
         else target = EXTRA_HEIGHT;
@@ -133,10 +128,11 @@ export function MapsDockAndSheet({
         ).catch(() => {});
         Animated.spring(translateY, {
           toValue: target,
+          velocity: g.vy,
           useNativeDriver: true,
-          damping: 25,
-          stiffness: 270,
-          mass: 0.85,
+          damping: 26,
+          stiffness: 300,
+          mass: 0.78,
         }).start();
         onSetExpanded(target < EXTRA_HEIGHT);
       },

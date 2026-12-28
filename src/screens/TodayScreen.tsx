@@ -160,7 +160,13 @@ export function TodayScreen({
     data.attendance.find((a) => a.subjectId === subjectId && a.date === todayKey && a.slotId === slotId)?.status;
 
   return (
-    <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      scrollEventThrottle={16}
+      contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
+    >
       {/* Top Consistent Header */}
       <ScreenHeader
         theme={theme}

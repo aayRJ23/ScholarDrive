@@ -77,6 +77,8 @@ function MainShell() {
   const [lastPrimaryTab, setLastPrimaryTab] = useState<TabKey>('today');
   const [focusSubTab, setFocusSubTab] = useState<'timer' | 'reminders'>('timer');
   const [vaultSubSection, setVaultSubSection] = useState<'notes' | 'voice' | 'vault'>('notes');
+  // Keep visited tabs mounted (UITabBarController pattern) → 0ms instant tab switches!
+  const [mountedTabs, setMountedTabs] = useState<Partial<Record<TabKey, boolean>>>({ today: true });
 
   // Smooth screen transition animation on tab switch
   const screenOpacity = useRef(new Animated.Value(1)).current;
@@ -98,18 +100,18 @@ function MainShell() {
   }, [hydrate, setOnline]);
 
   useEffect(() => {
-    screenOpacity.setValue(0.25);
-    screenSlide.setValue(10);
+    screenOpacity.setValue(0.6);
+    screenSlide.setValue(6);
     Animated.parallel([
       Animated.timing(screenOpacity, {
         toValue: 1,
-        duration: 210,
+        duration: 165,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(screenSlide, {
         toValue: 0,
-        duration: 220,
+        duration: 175,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
@@ -138,37 +140,33 @@ function MainShell() {
     if (key === activeTab) return;
     Haptics.selectionAsync().catch(() => {});
     if (key !== 'settings') setLastPrimaryTab(key);
+    setMountedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
     setActiveTab(key);
   };
 
-  const renderScreen = () => {
+  const renderCachedScreens = () => {
     const openDrawer = () => setDrawerOpen(true);
-    switch (activeTab) {
-      case 'today':
-        return (
-          <TodayScreen
-            theme={theme}
-            onOpenSearch={() => setSearchOpen(true)}
-            onOpenCapture={() => setCaptureOpen(true)}
-            onOpenDrawer={openDrawer}
-          />
-        );
-      case 'subjects':
-        return <SubjectsScreen theme={theme} onOpenDrawer={openDrawer} />;
-      case 'calendar':
-        return <CalendarScreen theme={theme} onOpenDrawer={openDrawer} />;
-      case 'focus':
-        return <FocusScreen theme={theme} onOpenDrawer={openDrawer} initialSubTab={focusSubTab} />;
-      case 'vault':
-        return <VaultScreen theme={theme} onOpenDrawer={openDrawer} initialSection={vaultSubSection} />;
-      case 'settings':
-        return (
-          <SettingsScreen
-            theme={theme}
-            onBack={!isTablet ? () => switchTab(lastPrimaryTab) : undefined}
-          />
-        );
-    }
+    const wrap = (key: TabKey, node: React.ReactNode) => {
+      if (!mountedTabs[key] && activeTab !== key) return null;
+      return (
+        <View
+          key={key}
+          style={activeTab === key ? { flex: 1 } : { display: 'none' }}
+        >
+          {node}
+        </View>
+      );
+    };
+    return (
+      <>
+        {wrap('today', <TodayScreen theme={theme} onOpenSearch={() => setSearchOpen(true)} onOpenCapture={() => setCaptureOpen(true)} onOpenDrawer={openDrawer} />)}
+        {wrap('subjects', <SubjectsScreen theme={theme} onOpenDrawer={openDrawer} />)}
+        {wrap('calendar', <CalendarScreen theme={theme} onOpenDrawer={openDrawer} />)}
+        {wrap('focus', <FocusScreen theme={theme} onOpenDrawer={openDrawer} initialSubTab={focusSubTab} />)}
+        {wrap('vault', <VaultScreen theme={theme} onOpenDrawer={openDrawer} initialSection={vaultSubSection} />)}
+        {wrap('settings', <SettingsScreen theme={theme} onBack={!isTablet ? () => switchTab(lastPrimaryTab) : undefined} />)}
+      </>
+    );
   };
 
   const handleQuickAction = (action: 'reminders' | 'notes' | 'voice' | 'vault_ids') => {
@@ -306,7 +304,7 @@ function MainShell() {
                   paddingBottom: !isTablet && activeTab !== 'settings' ? 86 + insets.bottom : 0,
                 }}
               >
-                {renderScreen()}
+                {renderCachedScreens()}
               </Animated.View>
             </View>
           </View>
