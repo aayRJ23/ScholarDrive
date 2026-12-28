@@ -1,7 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  Image,
   Modal,
   ScrollView,
   ScrollViewInstance,
@@ -16,6 +19,7 @@ import {
   askMentor,
   MENTOR_QUICK_PROMPTS,
   MentorAction,
+  MentorImageAttachment,
   MentorMessage,
 } from '../services/mentor';
 import { useAppStore } from '../store/useAppStore';
@@ -64,6 +68,7 @@ export function MentorChatModal({
     },
   ]);
   const [input, setInput] = useState('');
+  const [attachedImg, setAttachedImg] = useState<MentorImageAttachment | null>(null);
   const [thinking, setThinking] = useState(false);
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [showKeyBox, setShowKeyBox] = useState(false);
@@ -81,8 +86,51 @@ export function MentorChatModal({
     return () => clearInterval(timer);
   }, [thinking]);
 
-  const send = async (textRaw: string) => {
-    const q = textRaw.trim();
+  const pickImage = async (fromCamera: boolean) => {
+    try {
+      if (fromCamera) {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          showToast('Camera permission is required to take a photo.');
+          return;
+        }
+      }
+      const res = fromCamera
+        ? await ImagePicker.launchCameraAsync({ quality: 0.5, base64: true })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            quality: 0.5,
+            base64: true,
+          });
+      if (res.canceled || !res.assets?.[0]) return;
+      const asset = res.assets[0];
+      if (!asset.base64) {
+        showToast('Could not read image data — try another photo.');
+        return;
+      }
+      Haptics.selectionAsync().catch(() => {});
+      setAttachedImg({
+        uri: asset.uri,
+        base64: asset.base64,
+        mimeType: asset.mimeType || 'image/jpeg',
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not attach image.');
+    }
+  };
+
+  const openAttachMenu = () => {
+    if (thinking) return;
+    Alert.alert('Attach Image for AI Mentor', 'Snap a timetable, exam notice, whiteboard, or question.', [
+      { text: 'Take Photo', onPress: () => pickImage(true) },
+      { text: 'Choose from Photos', onPress: () => pickImage(false) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  const send = async (textRaw: string, skipImage = false) => {
+    const imgToSend = skipImage ? null : attachedImg;
+    const q = textRaw.trim() || (imgToSend ? 'Analyze this image and help me with it.' : '');
     if (!q || thinking) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const userMsg: MentorMessage = {
@@ -90,14 +138,16 @@ export function MentorChatModal({
       role: 'user',
       source: 'offline',
       text: q,
+      imageUri: imgToSend?.uri,
       createdAt: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    if (!skipImage) setAttachedImg(null);
     setThinking(true);
 
     try {
-      // Read freshest store snapshot right before calling Gemini Cloud
+      // Read freshest store snapshot right before calling Gemini
       const st = useAppStore.getState();
       const reply = await askMentor({
         data: st.data,
@@ -107,6 +157,7 @@ export function MentorChatModal({
         geminiApiKey: activeGeminiKey,
         driveConnected: Boolean(st.sync.account?.driveConnected),
         lastSyncedAt: st.sync.lastSyncedAt,
+        image: imgToSend || undefined,
       });
       Haptics.notificationAsync(
         reply.source === 'error'
@@ -143,16 +194,27 @@ export function MentorChatModal({
   };
 
   const lastSeedRef = useRef<string | null>(null);
+  const shouldSnapBottomRef = useRef(true);
+
+  const snapToLatest = () => {
+    scrollRef.current?.scrollToEnd({ animated: false });
+  };
 
   useEffect(() => {
     if (!visible) {
       lastSeedRef.current = null;
+      shouldSnapBottomRef.current = true;
       return;
     }
+    shouldSnapBottomRef.current = true;
+    // Jump immediately to the latest message on modal open (no visible slide!).
+    requestAnimationFrame(() => snapToLatest());
+    const t = setTimeout(() => snapToLatest(), 120);
     if (initialQuestion && lastSeedRef.current !== initialQuestion) {
       lastSeedRef.current = initialQuestion;
       send(initialQuestion);
     }
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, initialQuestion]);
 
@@ -223,6 +285,21 @@ export function MentorChatModal({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
+            onLayout={() => {
+              if (shouldSnapBottomRef.current) {
+                snapToLatest();
+              }
+            }}
+            onContentSizeChange={() => {
+              if (shouldSnapBottomRef.current) {
+                snapToLatest();
+                shouldSnapBottomRef.current = false;
+              }
+            }}
+            onScrollBeginDrag={() => {
+              // User is manually scrolling up — never yank them back down!
+              shouldSnapBottomRef.current = false;
+            }}
             contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
           >
             {messages.map((m) => {
@@ -274,6 +351,13 @@ export function MentorChatModal({
                           }
                         />
                       </View>
+                    ) : null}
+                    {m.imageUri ? (
+                      <Image
+                        source={{ uri: m.imageUri }}
+                        style={styles.bubbleImg}
+                        resizeMode="cover"
+                      />
                     ) : null}
                     <FormattedText
                       text={m.text}
@@ -363,7 +447,7 @@ export function MentorChatModal({
               <TouchableOpacity
                 key={p}
                 activeOpacity={0.75}
-                onPress={() => send(p)}
+                onPress={() => send(p, true)}
                 style={[styles.promptChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
               >
                 <Text style={{ fontSize: 11.8, fontWeight: '700', color: theme.primary }}>{p}</Text>
@@ -371,12 +455,51 @@ export function MentorChatModal({
             ))}
           </ScrollView>
 
+          {/* Attached Image Preview Strip */}
+          {attachedImg ? (
+            <FadeSlideIn offsetY={6} duration={160} style={{ paddingHorizontal: 14, paddingBottom: 6 }}>
+              <View style={[styles.previewRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Image source={{ uri: attachedImg.uri }} style={styles.previewThumb} resizeMode="cover" />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12.2, fontWeight: '800', color: theme.text }}>Image attached</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 11, color: theme.textMuted }}>
+                    Add a question or hit send to analyze
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setAttachedImg(null)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={[styles.previewClose, { backgroundColor: theme.surfaceAlt }]}
+                >
+                  <Ionicons name="close" size={16} color={theme.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            </FadeSlideIn>
+          ) : null}
+
           {/* Composer */}
           <View style={[styles.composer, { backgroundColor: theme.surface, borderTopColor: theme.borderLight }]}>
+            <TouchableOpacity
+              onPress={openAttachMenu}
+              activeOpacity={0.72}
+              style={[
+                styles.attachBtn,
+                {
+                  backgroundColor: attachedImg ? theme.primarySoft : theme.surfaceAlt,
+                  borderColor: attachedImg ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name="image-outline"
+                size={20}
+                color={attachedImg ? theme.primary : theme.textSecondary}
+              />
+            </TouchableOpacity>
             <TextInput
               value={input}
               onChangeText={setInput}
-              placeholder="Ask anything about your classes, exams, or plan..."
+              placeholder={attachedImg ? 'Ask about this image...' : 'Ask anything or attach a photo...'}
               placeholderTextColor={theme.textMuted}
               returnKeyType="send"
               onSubmitEditing={() => send(input)}
@@ -386,7 +509,7 @@ export function MentorChatModal({
               haptic
               scaleTo={0.9}
               onPress={() => send(input)}
-              disabled={!input.trim() || thinking}
+              disabled={(!input.trim() && !attachedImg) || thinking}
               style={[styles.sendBtn, { backgroundColor: theme.navy }]}
             >
               <Ionicons name="arrow-up" size={20} color={theme.heroAccent} />
@@ -465,6 +588,40 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bubbleImg: {
+    width: 210,
+    height: 155,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 7,
+  },
+  previewThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+  },
+  previewClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -25,11 +25,18 @@ export interface MentorInsight {
   action?: MentorAction;
 }
 
+export interface MentorImageAttachment {
+  uri: string;
+  base64: string;
+  mimeType: string;
+}
+
 export interface MentorMessage {
   id: string;
   role: 'user' | 'mentor';
   text: string;
   source: 'offline' | 'gemini' | 'error';
+  imageUri?: string; // Display-only thumbnail URI (base64 is never persisted in chat history!)
   action?: MentorAction;
   executedActions?: ExecutedMentorAction[];
   createdAt: string;
@@ -46,15 +53,133 @@ export const MENTOR_QUICK_PROMPTS = [
 
 const MENTOR_TOOL_DECLARATIONS = [
   {
-    name: 'add_homework',
-    description: 'Create a new homework, assignment, project, reading, or task item in ScholarDrive.',
+    name: 'add_subject',
+    description: 'Add a new course/subject with full details including syllabusNote (topics, books, grading, faculty, dates) and weekly schedule slots.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        title: { type: 'STRING', description: 'Short task title.' },
-        subjectQuery: { type: 'STRING', description: 'Optional subject code or name.' },
-        dueDate: { type: 'STRING', description: 'Due date in YYYY-MM-DD format.' },
-        dueTime: { type: 'STRING', description: 'Optional due time in HH:MM 24h format.' },
+        code: { type: 'STRING', description: 'Course code e.g. CS5102, CS5301, NPTEL-IOT.' },
+        name: { type: 'STRING', description: 'Full course name.' },
+        instructor: { type: 'STRING', description: 'Professor name or faculty ID.' },
+        credits: { type: 'NUMBER' },
+        targetAttendance: { type: 'NUMBER' },
+        dailyStudyTargetMins: { type: 'NUMBER' },
+        room: { type: 'STRING' },
+        color: { type: 'STRING', description: 'Optional hex color like #2563EB.' },
+        syllabusNote: { type: 'STRING', description: 'All topics, practicals, books, grading split, dates, and important notes.' },
+        schedule: {
+          type: 'ARRAY',
+          description: 'Weekly class slots.',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              day: { type: 'STRING', description: 'sun, mon, tue, wed, thu, fri, or sat' },
+              startTime: { type: 'STRING', description: 'HH:MM 24h e.g. 09:00' },
+              endTime: { type: 'STRING', description: 'HH:MM 24h e.g. 10:00' },
+              room: { type: 'STRING' },
+              kind: { type: 'STRING', enum: ['lecture', 'lab', 'tutorial', 'ta_duty', 'other'] },
+            },
+            required: ['day', 'startTime'],
+          },
+        },
+      },
+      required: ['code', 'name'],
+    },
+  },
+  {
+    name: 'update_subject',
+    description: 'Edit any field of an existing subject (including syllabusNote, instructor, credits, schedule, color, room).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrCode: { type: 'STRING', description: 'Existing subject ID, code, or name.' },
+        code: { type: 'STRING' },
+        name: { type: 'STRING' },
+        instructor: { type: 'STRING' },
+        credits: { type: 'NUMBER' },
+        targetAttendance: { type: 'NUMBER' },
+        dailyStudyTargetMins: { type: 'NUMBER' },
+        room: { type: 'STRING' },
+        color: { type: 'STRING' },
+        syllabusNote: { type: 'STRING' },
+        schedule: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              day: { type: 'STRING' },
+              startTime: { type: 'STRING' },
+              endTime: { type: 'STRING' },
+              room: { type: 'STRING' },
+              kind: { type: 'STRING', enum: ['lecture', 'lab', 'tutorial', 'ta_duty', 'other'] },
+            },
+            required: ['day', 'startTime'],
+          },
+        },
+      },
+      required: ['idOrCode'],
+    },
+  },
+  {
+    name: 'delete_subject',
+    description: 'Delete a subject and its attendance records.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrCode: { type: 'STRING', description: 'Subject ID, code, or name.' } },
+      required: ['idOrCode'],
+    },
+  },
+  {
+    name: 'mark_attendance',
+    description: 'Log attendance (present, absent, or cancelled) for a subject.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        subjectQuery: { type: 'STRING', description: 'Subject code or name.' },
+        status: { type: 'STRING', enum: ['present', 'absent', 'cancelled'] },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD; defaults to today.' },
+        startTime: { type: 'STRING', description: 'Optional HH:MM for extra classes.' },
+        note: { type: 'STRING', description: 'Optional note about what was taught.' },
+        isExtra: { type: 'BOOLEAN', description: 'True if extra/makeup class.' },
+      },
+      required: ['subjectQuery', 'status'],
+    },
+  },
+  {
+    name: 'update_attendance',
+    description: 'Edit an existing attendance record by ID.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING' },
+        status: { type: 'STRING', enum: ['present', 'absent', 'cancelled'] },
+        note: { type: 'STRING' },
+        date: { type: 'STRING' },
+        isExtra: { type: 'BOOLEAN' },
+        startTime: { type: 'STRING' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'delete_attendance',
+    description: 'Delete an attendance record by ID.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { id: { type: 'STRING' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'add_homework',
+    description: 'Create a new homework, assignment, project, reading, or task item.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        subjectQuery: { type: 'STRING' },
+        dueDate: { type: 'STRING', description: 'YYYY-MM-DD.' },
+        dueTime: { type: 'STRING', description: 'HH:MM 24h.' },
         priority: { type: 'STRING', enum: ['low', 'medium', 'high', 'urgent'] },
         category: { type: 'STRING', enum: ['homework', 'assignment', 'project', 'reading', 'exam_prep', 'general'] },
         description: { type: 'STRING' },
@@ -63,11 +188,29 @@ const MENTOR_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'update_homework',
+    description: 'Edit an existing homework/task.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        title: { type: 'STRING' },
+        description: { type: 'STRING' },
+        subjectQuery: { type: 'STRING' },
+        dueDate: { type: 'STRING' },
+        dueTime: { type: 'STRING' },
+        priority: { type: 'STRING', enum: ['low', 'medium', 'high', 'urgent'] },
+        completed: { type: 'BOOLEAN' },
+      },
+      required: ['idOrTitle'],
+    },
+  },
+  {
     name: 'complete_homework',
     description: 'Mark an existing homework or task as completed.',
     parameters: {
       type: 'OBJECT',
-      properties: { idOrTitle: { type: 'STRING', description: 'Task ID or title substring.' } },
+      properties: { idOrTitle: { type: 'STRING' } },
       required: ['idOrTitle'],
     },
   },
@@ -81,52 +224,40 @@ const MENTOR_TOOL_DECLARATIONS = [
     },
   },
   {
-    name: 'mark_attendance',
-    description: 'Log attendance (present, absent, or cancelled) for a subject.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        subjectQuery: { type: 'STRING', description: 'Subject code or name.' },
-        status: { type: 'STRING', enum: ['present', 'absent', 'cancelled'] },
-        date: { type: 'STRING', description: 'Optional YYYY-MM-DD; defaults to today.' },
-        note: { type: 'STRING', description: 'Optional note about what was taught.' },
-        isExtra: { type: 'BOOLEAN', description: 'True if extra/makeup class.' },
-      },
-      required: ['subjectQuery', 'status'],
-    },
-  },
-  {
-    name: 'add_subject',
-    description: 'Add a new course/subject profile.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        code: { type: 'STRING', description: 'Short code like CS501 or ML.' },
-        name: { type: 'STRING' },
-        instructor: { type: 'STRING' },
-        credits: { type: 'NUMBER' },
-        targetAttendance: { type: 'NUMBER' },
-        dailyStudyTargetMins: { type: 'NUMBER' },
-        room: { type: 'STRING' },
-      },
-      required: ['code', 'name'],
-    },
-  },
-  {
     name: 'add_reminder',
     description: 'Schedule a notification reminder (one-time, daily, weekdays Mon-Fri, or weekly).',
     parameters: {
       type: 'OBJECT',
       properties: {
         title: { type: 'STRING' },
-        time: { type: 'STRING', description: 'HH:MM in 24-hour format.' },
+        time: { type: 'STRING', description: 'HH:MM in 24h format.' },
         repeat: { type: 'STRING', enum: ['none', 'daily', 'weekdays', 'weekly'] },
         date: { type: 'STRING', description: 'YYYY-MM-DD when repeat is none.' },
         weekday: { type: 'NUMBER', description: '0=Sun..6=Sat when repeat is weekly.' },
+        subjectQuery: { type: 'STRING' },
         category: { type: 'STRING', enum: ['exam', 'homework', 'biometric', 'ta_duty', 'routine', 'revision', 'urgent', 'custom'] },
+        sound: { type: 'STRING', enum: ['calm_chime', 'bell_zen', 'urgent_alarm', 'soft_ping'] },
         note: { type: 'STRING' },
       },
       required: ['title', 'time'],
+    },
+  },
+  {
+    name: 'update_reminder',
+    description: 'Edit an existing reminder.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        title: { type: 'STRING' },
+        note: { type: 'STRING' },
+        time: { type: 'STRING' },
+        repeat: { type: 'STRING', enum: ['none', 'daily', 'weekdays', 'weekly'] },
+        date: { type: 'STRING' },
+        enabled: { type: 'BOOLEAN' },
+        sound: { type: 'STRING', enum: ['calm_chime', 'bell_zen', 'urgent_alarm', 'soft_ping'] },
+      },
+      required: ['idOrTitle'],
     },
   },
   {
@@ -134,11 +265,17 @@ const MENTOR_TOOL_DECLARATIONS = [
     description: 'Enable or pause an existing reminder.',
     parameters: {
       type: 'OBJECT',
-      properties: {
-        idOrTitle: { type: 'STRING' },
-        enabled: { type: 'BOOLEAN' },
-      },
+      properties: { idOrTitle: { type: 'STRING' }, enabled: { type: 'BOOLEAN' } },
       required: ['idOrTitle', 'enabled'],
+    },
+  },
+  {
+    name: 'complete_reminder_today',
+    description: 'Toggle completion check-off for a recurring reminder on today or a given date.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' }, date: { type: 'STRING' } },
+      required: ['idOrTitle'],
     },
   },
   {
@@ -170,6 +307,25 @@ const MENTOR_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'update_calendar_event',
+    description: 'Edit an existing calendar event.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        title: { type: 'STRING' },
+        date: { type: 'STRING' },
+        endDate: { type: 'STRING' },
+        startTime: { type: 'STRING' },
+        endTime: { type: 'STRING' },
+        type: { type: 'STRING', enum: ['academic', 'holiday', 'exam', 'quiz', 'deadline', 'ta_duty', 'personal', 'other'] },
+        location: { type: 'STRING' },
+        description: { type: 'STRING' },
+      },
+      required: ['idOrTitle'],
+    },
+  },
+  {
     name: 'delete_calendar_event',
     description: 'Delete a calendar event.',
     parameters: {
@@ -180,7 +336,7 @@ const MENTOR_TOOL_DECLARATIONS = [
   },
   {
     name: 'add_note',
-    description: 'Create a quick study note.',
+    description: 'Create a study note.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -191,6 +347,87 @@ const MENTOR_TOOL_DECLARATIONS = [
         pinned: { type: 'BOOLEAN' },
       },
       required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'update_note',
+    description: 'Edit an existing note.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        title: { type: 'STRING' },
+        content: { type: 'STRING' },
+        subjectQuery: { type: 'STRING' },
+        tags: { type: 'ARRAY', items: { type: 'STRING' } },
+        pinned: { type: 'BOOLEAN' },
+      },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'delete_note',
+    description: 'Delete a note.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'update_voice_memo',
+    description: 'Rename or edit transcript of a voice memo.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        title: { type: 'STRING' },
+        transcript: { type: 'STRING' },
+      },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'delete_voice_memo',
+    description: 'Delete a voice memo.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'log_timer_session',
+    description: 'Log a completed study/focus timer session.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        label: { type: 'STRING' },
+        durationMins: { type: 'NUMBER' },
+        subjectQuery: { type: 'STRING' },
+        mode: { type: 'STRING', enum: ['focus', 'pomodoro', 'break', 'countdown', 'stopwatch'] },
+      },
+      required: ['label', 'durationMins'],
+    },
+  },
+  {
+    name: 'update_settings',
+    description: 'Update user profile or app preferences (name, institution, theme, sound, focus mins, target attendance, mentor card).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        userName: { type: 'STRING' },
+        institutionLabel: { type: 'STRING' },
+        theme: {
+          type: 'STRING',
+          enum: ['system', 'light', 'dark', 'skyscanner', 'netflix', 'vande_bharat', 'vande_bharat_light', 'emerald', 'royal'],
+        },
+        defaultAlarmSound: { type: 'STRING', enum: ['calm_chime', 'bell_zen', 'urgent_alarm', 'soft_ping'] },
+        defaultFocusMins: { type: 'NUMBER' },
+        defaultBreakMins: { type: 'NUMBER' },
+        defaultTargetAttendance: { type: 'NUMBER' },
+        mentorEnabled: { type: 'BOOLEAN' },
+      },
     },
   },
   {
@@ -205,6 +442,28 @@ const MENTOR_TOOL_DECLARATIONS = [
         },
       },
       required: ['theme'],
+    },
+  },
+  {
+    name: 'populate_sample_data',
+    description: 'Populate the app with a complete realistic demo dataset (4 subjects with schedules/syllabus, attendance logs, homework, reminders, calendar exams/holidays, notes & focus logs). Use when user asks for sample/demo data.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'clear_academic_data',
+    description: 'Clear selected academic sections or ALL academic data (subjects, attendance, homework, reminders, calendarEvents, notes, voiceMemos, timerSessions) with deletion tombstones so Drive sync stays clean. Keeps Google Account, Drive link & encrypted Vault safe!',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        sections: {
+          type: 'ARRAY',
+          description: 'Optional list of sections to clear. Omit to clear ALL academic sections.',
+          items: {
+            type: 'STRING',
+            enum: ['subjects', 'attendance', 'homework', 'reminders', 'calendarEvents', 'notes', 'voiceMemos', 'timerSessions'],
+          },
+        },
+      },
     },
   },
   {
@@ -500,6 +759,7 @@ export async function askMentor({
   geminiApiKey,
   driveConnected = false,
   lastSyncedAt,
+  image,
 }: {
   data: PersistedData;
   question: string;
@@ -508,6 +768,7 @@ export async function askMentor({
   geminiApiKey?: string;
   driveConnected?: boolean;
   lastSyncedAt?: string;
+  image?: MentorImageAttachment;
 }): Promise<{
   text: string;
   source: 'offline' | 'gemini' | 'error';
@@ -516,6 +777,12 @@ export async function askMentor({
 }> {
   const key = (geminiApiKey || '').trim();
   if (!key || !isOnline) {
+    if (image) {
+      return {
+        text: 'Image analysis requires an active internet connection and Gemini API key.',
+        source: 'error',
+      };
+    }
     const res = answerWithOfflineMentor(data, question);
     return { ...res, source: 'offline' };
   }
@@ -547,11 +814,17 @@ export async function askMentor({
       name: s.name,
       credits: s.credits,
       instructor: s.instructor,
+      room: s.room,
+      syllabusNote: s.syllabusNote ? s.syllabusNote.slice(0, 240) : undefined,
       targetAttendance: s.targetAttendance,
       dailyStudyTargetMins: s.dailyStudyTargetMins,
       schedule: s.schedule,
       stats: computeAttendanceStats(data.attendance, s.id, s.targetAttendance),
     })),
+    recentAttendance: data.attendance
+      .slice(-20)
+      .map((a) => ({ id: a.id, subjectId: a.subjectId, date: a.date, status: a.status, note: a.note })),
+    voiceMemos: data.voiceMemos.slice(0, 15).map((v) => ({ id: v.id, title: v.title, durationSec: v.durationSec })),
     homework: data.homework
       .slice(0, 30)
       .map((h) => ({
@@ -608,9 +881,10 @@ export async function askMentor({
     `Reply clearly and concisely in the user's language (English or Hinglish matching how they ask, short bullets, <= 140 words). ` +
     `Formatting rule: use clean plain text and "• " bullets only. Do NOT output markdown headings (###) or heavy **bold** / *asterisk* formatting. ` +
     `Ground every number, attendance %, safe skip (canSkip), mustAttend, date, and task strictly in the live JSON context below. ` +
-    `When the user asks you to DO something (add/complete/delete homework, mark attendance, add subject, set/pause/delete reminder, add/delete calendar event, save note, change theme, sync Drive, or open a screen), CALL the matching tool(s) immediately! ` +
+    `When the user asks you to DO something (add/edit/delete subjects including full syllabusNote & weekly schedule, attendance, homework, reminders, calendar events, notes, voice memos, focus sessions, settings/theme, generate sample data, clear/reset academic data, sync Drive, or open a screen), CALL ALL matching tool(s) immediately in parallel! ` +
+    `When creating courses from an image or list, capture EVERY detail: code, name, instructor, credits, room, schedule slots (day + HH:MM), AND put topics/practicals/books/grading/important notes into syllabusNote — plus add any enrolment/exam/registration dates as calendar events! ` +
     `Resolve relative dates like "today", "tomorrow", "friday" into YYYY-MM-DD using today=${todayKey} (${DAY_FULL[getDayOfWeek(todayKey)]}). ` +
-    `Never ask for or invent sensitive Vault/Aadhaar/PAN data (you do not have access to encrypted Vault contents). ` +
+    `Never ask for or invent sensitive Vault/Aadhaar/PAN data (encrypted Vault contents stay strictly private). ` +
     `\n\nLIVE_SCHOLARDRIVE_CONTEXT:\n${JSON.stringify(safeContext)}`;
 
   const recentHistory = history
@@ -621,9 +895,23 @@ export async function askMentor({
       parts: [{ text: m.text }],
     }));
 
+  // Text-only path stays byte-for-byte identical (~1.4s!).
+  // Image is attached ONLY on the current turn (never carried into subsequent history turns).
+  const userParts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[] = [
+    { text: question },
+  ];
+  if (image?.base64) {
+    userParts.push({
+      inlineData: {
+        mimeType: image.mimeType || 'image/jpeg',
+        data: image.base64,
+      },
+    });
+  }
+
   const contents = [
     ...recentHistory,
-    { role: 'user', parts: [{ text: question }] },
+    { role: 'user', parts: userParts },
   ];
 
   const configuredModel = (process.env.EXPO_PUBLIC_GEMINI_MODEL || '').trim();
@@ -640,10 +928,11 @@ export async function askMentor({
     )
   );
 
+  const timeoutMs = image?.base64 ? 25_000 : 12_000;
   let lastErr = '';
   for (const model of modelsToTry) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12_000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
@@ -655,7 +944,7 @@ export async function askMentor({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents,
             tools: [{ functionDeclarations: MENTOR_TOOL_DECLARATIONS }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 450 },
+            generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
           }),
         }
       );

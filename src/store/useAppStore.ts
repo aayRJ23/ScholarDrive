@@ -173,6 +173,7 @@ interface AppStore {
   // Import / Export / Reset
   importAcademicBundle: (rawJson: string) => { ok: boolean; summary: string };
   exportFullJson: () => string;
+  clearAcademicData: (sections?: ('subjects' | 'attendance' | 'homework' | 'reminders' | 'calendarEvents' | 'notes' | 'voiceMemos' | 'timerSessions')[]) => Promise<number>;
   resetAllData: () => Promise<void>;
 }
 
@@ -1140,6 +1141,57 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     exportFullJson: () => JSON.stringify(get().data, null, 2),
+
+    clearAcademicData: async (sections) => {
+      const targetSections =
+        sections && sections.length > 0
+          ? sections
+          : [
+              'subjects',
+              'attendance',
+              'homework',
+              'reminders',
+              'calendarEvents',
+              'notes',
+              'voiceMemos',
+              'timerSessions',
+            ];
+      const setTarget = new Set(targetSections);
+      const prev = get().data;
+      const now = new Date().toISOString();
+      const idsToDelete: string[] = [];
+
+      if (setTarget.has('subjects')) idsToDelete.push(...prev.subjects.map((x) => x.id));
+      if (setTarget.has('attendance') || setTarget.has('subjects')) {
+        idsToDelete.push(...prev.attendance.map((x) => x.id));
+      }
+      if (setTarget.has('homework')) idsToDelete.push(...prev.homework.map((x) => x.id));
+      if (setTarget.has('reminders')) {
+        for (const r of prev.reminders) {
+          idsToDelete.push(r.id);
+        }
+        await cancelAllScheduledNotifications();
+      }
+      if (setTarget.has('calendarEvents')) idsToDelete.push(...prev.calendarEvents.map((x) => x.id));
+      if (setTarget.has('notes')) idsToDelete.push(...prev.notes.map((x) => x.id));
+      if (setTarget.has('voiceMemos')) idsToDelete.push(...prev.voiceMemos.map((x) => x.id));
+      if (setTarget.has('timerSessions')) idsToDelete.push(...prev.timerSessions.map((x) => x.id));
+
+      commit((cur) => ({
+        ...cur,
+        subjects: setTarget.has('subjects') ? [] : cur.subjects,
+        attendance: setTarget.has('attendance') || setTarget.has('subjects') ? [] : cur.attendance,
+        homework: setTarget.has('homework') ? [] : cur.homework,
+        reminders: setTarget.has('reminders') ? [] : cur.reminders,
+        calendarEvents: setTarget.has('calendarEvents') ? [] : cur.calendarEvents,
+        notes: setTarget.has('notes') ? [] : cur.notes,
+        voiceMemos: setTarget.has('voiceMemos') ? [] : cur.voiceMemos,
+        timerSessions: setTarget.has('timerSessions') ? [] : cur.timerSessions,
+        deletedIds: markDeleted(cur, idsToDelete, now),
+      }));
+
+      return idsToDelete.length;
+    },
 
     resetAllData: async () => {
       if (syncTimer) {
