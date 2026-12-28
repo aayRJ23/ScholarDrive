@@ -26,7 +26,6 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const data = useAppStore((s) => s.data);
   const sync = useAppStore((s) => s.sync);
   const updateSettings = useAppStore((s) => s.updateSettings);
-  const setGoogleClientIds = useAppStore((s) => s.setGoogleClientIds);
   const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
   const logout = useAppStore((s) => s.logout);
@@ -38,27 +37,33 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   const [name, setName] = useState(data.settings.userName);
   const [inst, setInst] = useState(data.settings.institutionLabel);
-  const [driveClientIdInput, setDriveClientIdInput] = useState(sync.googleClientIdWeb || '');
+  const currentEmailKey = sync.account?.email?.trim().toLowerCase() || '';
+  const rememberedClientId = currentEmailKey ? sync.savedDriveLinks?.[currentEmailKey]?.clientId || '' : '';
+  const [driveClientIdInput, setDriveClientIdInput] = useState(rememberedClientId);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
 
-  const loginClientId = GOOGLE_OAUTH_CONFIG.webClientId || sync.googleClientIdWeb || '';
-  const activeDriveClientId = driveClientIdInput.trim() || loginClientId;
+  // Sync the input cleanly whenever the signed-in Google account changes:
+  // A NEW Google account ALWAYS starts with an EMPTY Client ID box!
+  React.useEffect(() => {
+    setDriveClientIdInput(rememberedClientId);
+  }, [currentEmailKey, rememberedClientId]);
+
+  // Basic login uses app's OAuth client; personal Drive sync ALWAYS uses THIS user's OWN Client ID!
+  const loginClientId = GOOGLE_OAUTH_CONFIG.webClientId || '';
+  const activeDriveClientId = driveClientIdInput.trim();
   const redirectUri = GOOGLE_OAUTH_CONFIG.redirectUri;
 
   const startOAuth = async (purpose: 'login' | 'drive') => {
     const cid = purpose === 'drive' ? activeDriveClientId : loginClientId;
     if (!cid) {
       Alert.alert(
-        purpose === 'drive' ? 'Paste Your Google Client ID' : 'Google Sign-In Not Configured',
+        purpose === 'drive' ? 'Enter Your Own Client ID' : 'Google Sign-In Not Configured',
         purpose === 'drive'
-          ? 'Enter your own Google Cloud OAuth Web Client ID in the field below to connect your personal Google Drive.'
+          ? 'Paste YOUR OWN Google Cloud OAuth Web Client ID for this Google account to connect your personal Drive.'
           : 'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in E:\\ScholarDrive\\.env and restart Expo.'
       );
       return;
-    }
-    if (purpose === 'drive' && driveClientIdInput.trim()) {
-      setGoogleClientIds({ web: driveClientIdInput.trim() });
     }
     setOauthBusy(true);
     try {
@@ -86,7 +91,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
         await signInWithGoogleAccount({ ...acc, driveConnected: false });
         showToast('Google account linked permanently!');
       } else {
-        await connectGoogleAccount({ ...acc, driveConnected: true });
+        await connectGoogleAccount({ ...acc, driveConnected: true }, cid);
         showToast('Google Drive connected & synced!');
       }
     } catch (err) {

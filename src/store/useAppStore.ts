@@ -59,7 +59,7 @@ interface AppStore {
   setRedirectUriOverride: (uri: string) => void;
   completeOfflineOnboarding: () => Promise<void>;
   signInWithGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
-  connectGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
+  connectGoogleAccount: (account: GoogleAccountInfo, userDriveClientId?: string) => Promise<void>;
   switchGoogleAccount: () => Promise<void>;
   logout: () => Promise<void>;
   disconnectGoogleAccount: () => Promise<void>;
@@ -269,9 +269,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       // permanently linked (`DRIVE ✓`) for this email, and tapping Sync Now refreshes cleanly if needed!
     },
 
-    connectGoogleAccount: async (account) => {
+    connectGoogleAccount: async (account, userDriveClientId) => {
       const emailKey = account.email.trim().toLowerCase();
-      const cid = get().sync.googleClientIdWeb || '';
+      const cid = (userDriveClientId || '').trim();
       const connectedAccount: GoogleAccountInfo = { ...account, driveConnected: true };
       set((s) => ({
         sync: {
@@ -301,8 +301,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     switchGoogleAccount: async () => {
-      // IMPORTANT: Keep `savedDriveLinks` intact so logging back into the SAME email
-      // automatically restores its Drive connection without re-entering Client ID!
+      // IMPORTANT: Keep per-email `savedDriveLinks` isolated & clear global `googleClientIdWeb`
+      // so a NEW Google user ALWAYS sees an EMPTY Client ID input box!
       set((s) => ({
         vaultUnlocked: false,
         activeTab: 'today',
@@ -310,12 +310,13 @@ export const useAppStore = create<AppStore>((set, get) => {
           ...s.sync,
           authCompleted: false,
           account: undefined,
+          googleClientIdWeb: undefined,
           status: s.sync.isOnline ? 'local_only' : 'offline',
           lastError: undefined,
         },
       }));
       await saveSyncMeta(get().sync);
-      get().showToast('Logged out. Your Drive link stays remembered for this Google ID.');
+      get().showToast('Logged out. Each Google account keeps its own Drive link.');
     },
 
     logout: async () => {
