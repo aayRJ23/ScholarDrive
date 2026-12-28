@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import React, { useState } from 'react';
 import {
   Alert,
@@ -7,6 +8,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { FadeSlideIn } from '../components/Motion';
@@ -18,7 +20,7 @@ import { fetchGoogleUserProfile, GOOGLE_DRIVE_SCOPES } from '../services/googleD
 import { sendInstantTestNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound } from '../services/sounds';
 import { useAppStore } from '../store/useAppStore';
-import { AppTheme, useLayout } from '../theme/theme';
+import { AppTheme, THEME_OPTIONS, useLayout } from '../theme/theme';
 import { AlarmSoundId } from '../types/models';
 import { formatRelativeTime } from '../utils/date';
 
@@ -302,17 +304,62 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
           style={{ marginBottom: 10 }}
         />
 
-        <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginBottom: 6 }}>Appearance</Text>
-        <View style={{ flexDirection: 'row', marginBottom: 10 }}>
-          {(['system', 'light', 'dark'] as const).map((th) => (
-            <Chip
-              key={th}
-              theme={theme}
-              label={th.toUpperCase()}
-              selected={data.settings.theme === th}
-              onPress={() => updateSettings({ theme: th })}
-            />
-          ))}
+        <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text, marginBottom: 8 }}>
+          Theme Gallery (Tap to Transform Entire App!)
+        </Text>
+        <View style={styles.themeGrid}>
+          {THEME_OPTIONS.map((opt) => {
+            const active = data.settings.theme === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                activeOpacity={0.78}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  updateSettings({ theme: opt.id });
+                  showToast(`${opt.label} theme applied!`);
+                }}
+                style={[
+                  styles.themeCard,
+                  {
+                    backgroundColor: opt.swatches[0],
+                    borderColor: active ? opt.swatches[2] : theme.border,
+                    borderWidth: active ? 2.5 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.swatchRow}>
+                  <View style={[styles.swatchDot, { backgroundColor: opt.swatches[1], borderColor: 'rgba(128,128,128,0.28)', borderWidth: 1 }]} />
+                  <View style={[styles.swatchDot, { backgroundColor: opt.swatches[2], width: 22 }]} />
+                  <View style={{ flex: 1 }} />
+                  {active ? (
+                    <Ionicons name="checkmark-circle" size={16} color={opt.swatches[2]} />
+                  ) : null}
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 12.8,
+                    fontWeight: '800',
+                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' ? '#0F172A' : '#FFFFFF',
+                    marginTop: 6,
+                  }}
+                >
+                  {opt.label}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 10.2,
+                    fontWeight: '600',
+                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' ? '#475569' : '#CBD5E1',
+                  }}
+                >
+                  {opt.tagline}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginBottom: 6 }}>Default Alarm Sound</Text>
@@ -394,4 +441,25 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '900', letterSpacing: -0.4 },
   sub: { fontSize: 12, marginTop: 1 },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 },
+  themeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  themeCard: {
+    width: '48.6%',
+    borderRadius: 13,
+    padding: 10,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  swatchDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+  },
 });

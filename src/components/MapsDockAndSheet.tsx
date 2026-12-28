@@ -12,8 +12,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppTheme } from '../theme/theme';
-import { TabKey } from '../types/models';
+import { AppTheme, THEME_OPTIONS } from '../theme/theme';
+import { TabKey, ThemeId } from '../types/models';
 
 export interface DockGridItem {
   key: string;
@@ -70,7 +70,7 @@ export function MapsDockAndSheet({
   onCopyBackup: () => void;
   onLogout: () => void;
   isGuest: boolean;
-  currentThemeMode: 'system' | 'light' | 'dark';
+  currentThemeMode: ThemeId;
 }) {
   const insets = useSafeAreaInsets();
   const safeBottom = Math.max(10, insets.bottom);
@@ -186,8 +186,9 @@ export function MapsDockAndSheet({
     { key: 'ids', label: 'ID Vault', icon: 'shield-checkmark-outline', tint: theme.success, onPress: () => closeAnd(() => onQuickAction('vault_ids')) },
     {
       key: 'theme',
-      label: currentThemeMode === 'dark' ? 'Dark' : currentThemeMode === 'light' ? 'Light' : 'Auto',
-      icon: currentThemeMode === 'dark' ? 'moon-outline' : currentThemeMode === 'light' ? 'sunny-outline' : 'contrast-outline',
+      label: (THEME_OPTIONS.find((x) => x.id === currentThemeMode)?.label || 'Theme').split(' ')[0],
+      icon: theme.isDark ? 'moon-outline' : 'sunny-outline',
+      tint: theme.primary,
       onPress: () => {
         Haptics.selectionAsync().catch(() => {});
         onToggleTheme();

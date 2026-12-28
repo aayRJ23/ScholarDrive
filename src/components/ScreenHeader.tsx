@@ -107,9 +107,11 @@ export function ScreenHeader({
             haptic
             scaleTo={0.92}
             onPress={onOpenProfile}
-            style={[styles.avatarBtn, { backgroundColor: theme.navy, borderColor: theme.border }]}
+            style={[styles.avatarBtn, { backgroundColor: theme.navy, borderColor: theme.heroBorder }]}
           >
-            <Text style={styles.avatarTxt}>{(avatarLetter || 'S').slice(0, 1).toUpperCase()}</Text>
+            <Text style={[styles.avatarTxt, { color: theme.heroSoftText }]}>
+              {(avatarLetter || 'S').slice(0, 1).toUpperCase()}
+            </Text>
           </PressableScale>
         ) : null}
       </View>

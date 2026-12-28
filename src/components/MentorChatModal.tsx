@@ -111,13 +111,13 @@ export function MentorChatModal({
         <KeyboardSafe>
           {/* Sleek Midnight Navy Header matching Splash & Login screen DNA */}
           <View style={[styles.heroBar, { backgroundColor: theme.navy }]}>
-            <View style={styles.heroIcon}>
-              <Ionicons name="sparkles" size={18} color="#38BDF8" />
+            <View style={[styles.heroIcon, { borderColor: theme.heroBorder, backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Ionicons name="sparkles" size={18} color={theme.heroAccent} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={styles.heroTitle}>AI Academic Mentor</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 }}>
-                <PulseDot color={activeGeminiKey && sync.isOnline ? '#34D399' : '#38BDF8'} size={6} />
+                <PulseDot color={activeGeminiKey && sync.isOnline ? '#34D399' : theme.heroAccent} size={6} />
                 <Text numberOfLines={1} style={styles.heroSub}>
                   {activeGeminiKey && sync.isOnline
                     ? 'Gemini Live + Your ScholarDrive Data'
@@ -129,7 +129,7 @@ export function MentorChatModal({
               <Ionicons name="key-outline" size={18} color="#CBD5E1" />
             </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.doneBtn}>
-              <Text style={{ color: '#7DD3FC', fontWeight: '800', fontSize: 13.5 }}>Done</Text>
+              <Text style={{ color: theme.heroSoftText, fontWeight: '800', fontSize: 13.5 }}>Done</Text>
             </TouchableOpacity>
           </View>
 
@@ -264,7 +264,7 @@ export function MentorChatModal({
               disabled={!input.trim() || thinking}
               style={[styles.sendBtn, { backgroundColor: theme.navy }]}
             >
-              <Ionicons name="arrow-up" size={20} color="#38BDF8" />
+              <Ionicons name="arrow-up" size={20} color={theme.heroAccent} />
             </PressableScale>
           </View>
         </KeyboardSafe>

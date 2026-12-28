@@ -204,10 +204,20 @@ export interface SyncState {
   account?: GoogleAccountInfo;
 }
 
+export type ThemeId =
+  | 'system'
+  | 'light'
+  | 'dark'
+  | 'skyscanner'
+  | 'netflix'
+  | 'vande_bharat'
+  | 'emerald'
+  | 'royal';
+
 export interface AppSettings {
   userName: string;
   institutionLabel: string; // Generalized (editable: e.g. "IIT Guwahati • MTech CSE" or anything!)
-  theme: 'light' | 'dark' | 'system';
+  theme: ThemeId;
   defaultAlarmSound: AlarmSoundId;
   defaultFocusMins: number;
   defaultBreakMins: number;

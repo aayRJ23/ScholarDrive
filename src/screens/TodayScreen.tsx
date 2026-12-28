@@ -165,7 +165,7 @@ export function TodayScreen({
             haptic
             scaleTo={0.985}
             onPress={() => onOpenMentor()}
-            style={[styles.mentor, { backgroundColor: theme.navy }]}
+            style={[styles.mentor, { backgroundColor: theme.navy, borderColor: theme.heroBorder }]}
           >
             <View style={styles.mentorHead}>
               <PulseDot
@@ -176,15 +176,15 @@ export function TodayScreen({
                       ? '#FBBF24'
                       : mentorInsight.tone === 'success'
                         ? '#34D399'
-                        : '#38BDF8'
+                        : theme.heroAccent
                 }
                 size={7}
               />
-              <Text style={styles.mentorLabel}>AI ACADEMIC MENTOR</Text>
+              <Text style={[styles.mentorLabel, { color: theme.heroSoftText }]}>AI ACADEMIC MENTOR</Text>
               <View style={{ flex: 1 }} />
-              <View style={styles.askBadge}>
-                <Ionicons name="sparkles" size={11} color="#7DD3FC" />
-                <Text style={{ color: '#7DD3FC', fontSize: 10.5, fontWeight: '800' }}>Ask →</Text>
+              <View style={[styles.askBadge, { backgroundColor: 'rgba(255,255,255,0.10)', borderColor: theme.heroBorder, borderWidth: 1 }]}>
+                <Ionicons name="sparkles" size={11} color={theme.heroSoftText} />
+                <Text style={{ color: theme.heroSoftText, fontSize: 10.5, fontWeight: '800' }}>Ask →</Text>
               </View>
             </View>
             <Text style={styles.mentorHeadline}>{mentorInsight.headline}</Text>
@@ -195,9 +195,9 @@ export function TodayScreen({
                   key={chip}
                   activeOpacity={0.75}
                   onPress={() => onOpenMentor(chip)}
-                  style={styles.mentorChip}
+                  style={[styles.mentorChip, { borderColor: theme.heroBorder }]}
                 >
-                  <Text numberOfLines={1} style={styles.mentorChipTxt}>{chip}</Text>
+                  <Text numberOfLines={1} style={[styles.mentorChipTxt, { color: theme.heroSoftText }]}>{chip}</Text>
                 </TouchableOpacity>
               ))}
             </View>

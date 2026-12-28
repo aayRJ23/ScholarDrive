@@ -31,7 +31,7 @@ import { TodayScreen } from './src/screens/TodayScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
 import { initNotifications, sendInstantTestNotification } from './src/services/notifications';
 import { useAppStore } from './src/store/useAppStore';
-import { useAppTheme, useLayout } from './src/theme/theme';
+import { useAppTheme, useLayout, THEME_OPTIONS } from './src/theme/theme';
 import { TabKey } from './src/types/models';
 
 // 5 primary floating tabs on iPhone (Apple Maps / WhatsApp style — clean & spacious!)
@@ -194,9 +194,10 @@ function MainShell() {
   };
 
   const handleToggleTheme = () => {
-    const next = themePref === 'system' ? 'light' : themePref === 'light' ? 'dark' : 'system';
-    updateSettings({ theme: next });
-    showToast(`Theme: ${next.toUpperCase()}`);
+    const idx = THEME_OPTIONS.findIndex((t) => t.id === themePref);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    updateSettings({ theme: next.id });
+    showToast(`Theme: ${next.label} (${next.tagline})`);
   };
 
   const handleTestAlert = async () => {
@@ -333,8 +334,8 @@ function MainShell() {
                 },
               ]}
             >
-              <View style={[styles.toast, { backgroundColor: theme.navy }]}>
-                <Ionicons name="checkmark-circle" size={16} color="#34D399" />
+              <View style={[styles.toast, { backgroundColor: theme.navy, borderWidth: 1, borderColor: theme.heroBorder }]}>
+                <Ionicons name="checkmark-circle" size={16} color={theme.heroAccent} />
                 <Text style={styles.toastTxt}>{toastMessage}</Text>
               </View>
             </Animated.View>
