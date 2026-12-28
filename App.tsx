@@ -8,10 +8,8 @@ import {
   Animated,
   Easing,
   Image,
-  PanResponder,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,9 +17,9 @@ import { AnimatedSplashLoader } from './src/components/AnimatedSplashLoader';
 import { AuthGateScreen } from './src/components/AuthGateScreen';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { GlobalSearchModal } from './src/components/GlobalSearchModal';
+import { MapsDockAndSheet } from './src/components/MapsDockAndSheet';
 import { PressableScale } from './src/components/Motion';
 import { QuickCaptureModal } from './src/components/QuickCaptureModal';
-import { QuickDrawerSheet } from './src/components/QuickDrawerSheet';
 import { StatusBanner } from './src/components/StatusBanner';
 import { CalendarScreen } from './src/screens/CalendarScreen';
 import { FocusScreen } from './src/screens/FocusScreen';
@@ -80,18 +78,6 @@ function MainShell() {
   // Smooth toast slide-up animation
   const toastY = useRef(new Animated.Value(30)).current;
   const toastOpacity = useRef(new Animated.Value(0)).current;
-
-  // Swipe-UP gesture on bottom floating dock opens Apple-Maps-style Settings/Account drawer!
-  const dockPan = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderRelease: (_, g) => {
-        if (g.dy < -24 || g.vy < -0.45) {
-          setDrawerOpen(true);
-        }
-      },
-    })
-  ).current;
 
   useEffect(() => {
     hydrate();
@@ -259,7 +245,7 @@ function MainShell() {
                   flex: 1,
                   opacity: screenOpacity,
                   transform: [{ translateY: screenSlide }],
-                  paddingBottom: !isTablet && activeTab !== 'settings' ? 76 : 0,
+                  paddingBottom: !isTablet && activeTab !== 'settings' ? 74 + insets.bottom : 0,
                 }}
               >
                 {renderScreen()}
@@ -267,68 +253,18 @@ function MainShell() {
             </View>
           </View>
 
-          {/* Apple-Maps-Inspired Floating Pill Dock + Swipe-Up Handle (iPhone) */}
+          {/* Google-Maps-Style Flush Bottom Navbar + Upward-Sliding Sheet (iPhone) */}
           {!isTablet && activeTab !== 'settings' ? (
-            <View
-              {...dockPan.panHandlers}
-              style={[
-                styles.dockOuter,
-                { bottom: Math.max(10, insets.bottom + 2) },
-              ]}
-            >
-              <View
-                style={[
-                  styles.dockCard,
-                  {
-                    backgroundColor: theme.isDark ? 'rgba(17, 26, 43, 0.96)' : 'rgba(255, 255, 255, 0.96)',
-                    borderColor: theme.border,
-                  },
-                ]}
-              >
-                {/* Swipe-Up Grab Bar → Opens Account / Drive / Full Settings Sheet */}
-                <TouchableOpacity
-                  onPress={() => setDrawerOpen(true)}
-                  hitSlop={{ top: 10, bottom: 4, left: 40, right: 40 }}
-                  style={styles.grabWrap}
-                >
-                  <View style={[styles.grabBar, { backgroundColor: theme.border }]} />
-                </TouchableOpacity>
-
-                <View style={styles.dockTabs}>
-                  {PRIMARY_TABS.map((t) => {
-                    const active = activeTab === t.key;
-                    return (
-                      <TouchableOpacity
-                        key={t.key}
-                        activeOpacity={0.72}
-                        onPress={() => switchTab(t.key)}
-                        style={styles.tabItem}
-                      >
-                        <View style={[styles.tabPill, active && { backgroundColor: theme.primarySoft }]}>
-                          <Ionicons
-                            name={active ? t.activeIcon : t.icon}
-                            size={19}
-                            color={active ? theme.primary : theme.textMuted}
-                          />
-                        </View>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.tabLbl,
-                            {
-                              color: active ? theme.primary : theme.textMuted,
-                              fontWeight: active ? '800' : '600',
-                            },
-                          ]}
-                        >
-                          {t.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-            </View>
+            <MapsDockAndSheet
+              theme={theme}
+              activeTab={activeTab}
+              expanded={drawerOpen}
+              onSetExpanded={setDrawerOpen}
+              onSelectTab={switchTab}
+              onOpenSettings={() => switchTab('settings')}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenCapture={() => setCaptureOpen(true)}
+            />
           ) : null}
 
           {/* Animated Floating Toast */}
@@ -338,7 +274,7 @@ function MainShell() {
               style={[
                 styles.toastWrap,
                 {
-                  bottom: isTablet ? 28 : Math.max(98, 86 + insets.bottom),
+                  bottom: isTablet ? 28 : Math.max(92, 82 + insets.bottom),
                   opacity: toastOpacity,
                   transform: [{ translateY: toastY }],
                 },
@@ -351,14 +287,18 @@ function MainShell() {
             </Animated.View>
           ) : null}
 
-          <QuickDrawerSheet
-            visible={drawerOpen}
-            theme={theme}
-            onClose={() => setDrawerOpen(false)}
-            onOpenSettings={() => switchTab('settings')}
-            onOpenSearch={() => setSearchOpen(true)}
-            onOpenCapture={() => setCaptureOpen(true)}
-          />
+          {isTablet && drawerOpen ? (
+            <MapsDockAndSheet
+              theme={theme}
+              activeTab={activeTab}
+              expanded={drawerOpen}
+              onSetExpanded={setDrawerOpen}
+              onSelectTab={switchTab}
+              onOpenSettings={() => switchTab('settings')}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenCapture={() => setCaptureOpen(true)}
+            />
+          ) : null}
           <GlobalSearchModal visible={searchOpen} theme={theme} onClose={() => setSearchOpen(false)} />
           <QuickCaptureModal visible={captureOpen} theme={theme} onClose={() => setCaptureOpen(false)} />
         </SafeAreaView>
