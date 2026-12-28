@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
-import { DEFAULT_EXPO_PROXY_REDIRECT, launchGoogleOAuth } from '../services/googleAuth';
+import { GOOGLE_OAUTH_CONFIG } from '../config/oauth';
+import { launchGoogleOAuth } from '../services/googleAuth';
 import { fetchGoogleUserProfile, GOOGLE_DRIVE_SCOPES } from '../services/googleDrive';
 import { sendInstantTestNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound } from '../services/sounds';
@@ -26,7 +27,6 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const sync = useAppStore((s) => s.sync);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setGoogleClientIds = useAppStore((s) => s.setGoogleClientIds);
-  const setRedirectUriOverride = useAppStore((s) => s.setRedirectUriOverride);
   const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
   const logout = useAppStore((s) => s.logout);
@@ -38,26 +38,21 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   const [name, setName] = useState(data.settings.userName);
   const [inst, setInst] = useState(data.settings.institutionLabel);
-  const [webClientId, setWebClientId] = useState(sync.googleClientIdWeb || '');
-  const [redirectUriInput, setRedirectUriInput] = useState(
-    sync.redirectUriOverride || DEFAULT_EXPO_PROXY_REDIRECT
-  );
   const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
 
-  const redirectUri = redirectUriInput.trim() || DEFAULT_EXPO_PROXY_REDIRECT;
-  const activeClientId = webClientId.trim() || sync.googleClientIdWeb || '';
+  const activeClientId = GOOGLE_OAUTH_CONFIG.webClientId || sync.googleClientIdWeb || '';
+  const redirectUri = GOOGLE_OAUTH_CONFIG.redirectUri;
 
   const startOAuth = async (purpose: 'login' | 'drive') => {
     if (!activeClientId) {
       Alert.alert(
-        'Paste Google OAuth Client ID',
-        'Paste your free Google Cloud Web Client ID below first — ScholarDrive remembers it permanently!'
+        'Google Sign-In Not Configured',
+        'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in E:\\ScholarDrive\\.env and restart Expo.'
       );
       return;
     }
     setGoogleClientIds({ web: activeClientId });
-    setRedirectUriOverride(redirectUri);
     setOauthBusy(true);
     try {
       const res = await launchGoogleOAuth({
@@ -203,56 +198,23 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
           </>
         ) : (
           <>
-            <View style={{ backgroundColor: theme.warningSoft, padding: 10, borderRadius: 12, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ backgroundColor: theme.warningSoft, padding: 11, borderRadius: 12, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Ionicons name="person-outline" size={18} color={theme.warning} />
-              <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', color: theme.warning }}>
-                Currently in Guest Mode (Local-Only)
+              <Text style={{ flex: 1, fontSize: 12.2, fontWeight: '700', color: theme.warning }}>
+                Guest Mode (Local-Only) — Sign in with Google to unlock Drive sync.
               </Text>
             </View>
-            <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 8, lineHeight: 17 }}>
-              First sign in with Google, then link your 5TB Drive (<Text style={{ fontWeight: '800' }}>drive.file</Text> scope — only sees <Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>).
+            <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 10, lineHeight: 17 }}>
+              Google Drive linking is only available after signing in with your Google account. Once linked, it stays connected permanently!
             </Text>
-            <LabeledInput
+            <PrimaryButton
               theme={theme}
-              label="Google Web Client ID (Expo Go)"
-              value={webClientId}
-              onChangeText={setWebClientId}
-              autoCapitalize="none"
-              placeholder="xxxx.apps.googleusercontent.com"
+              label={oauthBusy ? 'Opening Google...' : 'Sign in with Google'}
+              icon="logo-google"
+              onPress={() => startOAuth('login')}
+              disabled={oauthBusy}
+              style={{ marginBottom: 8 }}
             />
-            <LabeledInput
-              theme={theme}
-              label="Redirect URI"
-              value={redirectUriInput}
-              onChangeText={setRedirectUriInput}
-              autoCapitalize="none"
-              placeholder="https://auth.expo.io/@aayushraj23/scholardrive"
-            />
-            <View style={{ backgroundColor: theme.surfaceAlt, padding: 8, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text numberOfLines={1} style={{ flex: 1, fontSize: 10.5, color: theme.textSecondary }}>
-                {redirectUri}
-              </Text>
-              <PrimaryButton
-                theme={theme}
-                label="Copy"
-                variant="secondary"
-                style={{ paddingVertical: 5, paddingHorizontal: 10 }}
-                onPress={async () => {
-                  await Clipboard.setStringAsync(redirectUri);
-                  showToast('Redirect URI copied!');
-                }}
-              />
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-              <PrimaryButton
-                theme={theme}
-                label={oauthBusy ? 'Opening Google...' : 'Sign in with Google'}
-                icon="logo-google"
-                onPress={() => startOAuth('login')}
-                disabled={oauthBusy}
-                style={{ flex: 1 }}
-              />
-            </View>
             <PrimaryButton
               theme={theme}
               label="Log Out of Guest Mode"

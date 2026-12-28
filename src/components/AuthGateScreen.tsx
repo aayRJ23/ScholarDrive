@@ -1,10 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
 import React, { useState } from 'react';
 import {
   Alert,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,47 +10,43 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { DEFAULT_EXPO_PROXY_REDIRECT, launchGoogleOAuth } from '../services/googleAuth';
+import { GOOGLE_OAUTH_CONFIG } from '../config/oauth';
+import { launchGoogleOAuth } from '../services/googleAuth';
 import { fetchGoogleUserProfile } from '../services/googleDrive';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
-import { FadeSlideIn, KeyboardSafe, PressableScale } from './Motion';
-import { LabeledInput, PrimaryButton } from './UI';
+import { FadeSlideIn, PressableScale } from './Motion';
 
-// Login-only scopes first — Drive permission is requested cleanly inside Settings!
+// Login-only scopes first — Drive sync is enabled cleanly INSIDE the app!
 const LOGIN_SCOPES = ['openid', 'profile', 'email'];
-const DEFAULT_REDIRECT_URI = DEFAULT_EXPO_PROXY_REDIRECT;
 
+/**
+ * Clean, consumer-grade Sign-In Screen:
+ * ONLY "Continue with Google" and "Continue as Guest" — ZERO input boxes!
+ */
 export function AuthGateScreen({ theme }: { theme: AppTheme }) {
-  const sync = useAppStore((s) => s.sync);
-  const setGoogleClientIds = useAppStore((s) => s.setGoogleClientIds);
-  const setRedirectUriOverride = useAppStore((s) => s.setRedirectUriOverride);
   const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
   const completeOfflineOnboarding = useAppStore((s) => s.completeOfflineOnboarding);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [clientId, setClientId] = useState(sync.googleClientIdWeb || '');
-  const [redirectUri, setRedirectUri] = useState(sync.redirectUriOverride || DEFAULT_REDIRECT_URI);
-  const [showSetup, setShowSetup] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const effectiveRedirect = redirectUri.trim() || DEFAULT_REDIRECT_URI;
-  const activeClientId = clientId.trim();
-
-  const runGoogleLogin = async (overrideClientId?: string) => {
-    const cid = (overrideClientId ?? activeClientId).trim();
+  const handleContinueWithGoogle = async () => {
+    const cid = GOOGLE_OAUTH_CONFIG.webClientId;
     if (!cid) {
-      setShowSetup(true);
+      Alert.alert(
+        'Google Sign-In Not Configured',
+        'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in E:\\ScholarDrive\\.env and restart Expo. No input is needed inside the app!'
+      );
       return;
     }
-    setGoogleClientIds({ web: cid });
-    setRedirectUriOverride(effectiveRedirect);
+
     setBusy(true);
     try {
       const res = await launchGoogleOAuth({
         clientId: cid,
         scopes: LOGIN_SCOPES,
-        proxyRedirectUri: effectiveRedirect,
+        proxyRedirectUri: GOOGLE_OAUTH_CONFIG.redirectUri,
       });
       if (res.cancelled) return;
       if (!res.ok || !res.accessToken) {
@@ -68,7 +62,7 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
         expiresAt: Date.now() + (res.expiresIn || 3600) * 1000,
         driveConnected: false,
       });
-      showToast('Signed in! Connect 5TB Drive inside the Drive sheet.');
+      showToast(`Welcome, ${profile.name.split(' ')[0]}!`);
     } catch (err) {
       Alert.alert('Sign-in failed', err instanceof Error ? err.message : 'Please try again.');
     } finally {
@@ -76,165 +70,66 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
     }
   };
 
-  const handleContinueWithGoogle = async () => {
-    await runGoogleLogin();
-  };
-
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.navy }]}>
-      <KeyboardSafe>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <FadeSlideIn delayMs={40} offsetY={16}>
-            <View style={styles.logoWrap}>
-              <Image
-                source={require('../../assets/icon.png')}
-                style={styles.logoImg}
-                resizeMode="cover"
-              />
-            </View>
-            <Text style={styles.brand}>ScholarDrive</Text>
-            <Text style={styles.tagline}>
-              Your Offline-First Academic OS{'\n'}Courses • Timetable • Timer • Vault • Own Drive
-            </Text>
-          </FadeSlideIn>
-
-          <FadeSlideIn delayMs={120} offsetY={16} style={styles.featureList}>
-            {[
-              { icon: 'lock-closed-outline' as const, text: 'AES-256 encrypted Vault (Aadhaar, PAN, IDs)' },
-              { icon: 'cloud-offline-outline' as const, text: '100% offline-first — syncs when internet returns' },
-              { icon: 'logo-google' as const, text: 'Sign in with Google first, connect Drive inside' },
-            ].map((f) => (
-              <View key={f.text} style={styles.featureRow}>
-                <View style={styles.featureIcon}>
-                  <Ionicons name={f.icon} size={16} color="#7DD3FC" />
-                </View>
-                <Text style={styles.featureTxt}>{f.text}</Text>
-              </View>
-            ))}
-          </FadeSlideIn>
-
-          <FadeSlideIn delayMs={200} offsetY={16} style={{ width: '100%' }}>
-            {/* Primary Continue with Google Button */}
-            <PressableScale
-              haptic
-              scaleTo={0.97}
-              onPress={handleContinueWithGoogle}
-              disabled={busy}
-              style={styles.googleBtn}
-            >
-              <Ionicons name="logo-google" size={20} color="#0F172A" />
-              <Text style={styles.googleBtnTxt}>{busy ? 'Opening Google...' : 'Continue with Google'}</Text>
-            </PressableScale>
-
-            {/* Guest Mode Option */}
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={async () => {
-                await completeOfflineOnboarding();
-                showToast('Signed in as Guest (Local-Only). Log out or link Google anytime!');
-              }}
-              style={styles.skipBtn}
-            >
-              <Text style={styles.skipTxt}>Continue as Guest (Offline Local Mode) →</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowSetup(true)}
-              style={styles.setupToggle}
-            >
-              <Ionicons name="key-outline" size={14} color="#94A3B8" />
-              <Text style={styles.setupToggleTxt}>
-                {activeClientId ? 'Edit Google OAuth Client ID' : 'Set Google OAuth Client ID (One-time)'}
-              </Text>
-            </TouchableOpacity>
-          </FadeSlideIn>
-
-          <Text style={styles.footNote}>
-            Zero monthly fees • Log out or switch accounts anytime inside the app
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <FadeSlideIn delayMs={40} offsetY={16}>
+          <View style={styles.logoWrap}>
+            <Image
+              source={require('../../assets/icon.png')}
+              style={styles.logoImg}
+              resizeMode="cover"
+            />
+          </View>
+          <Text style={styles.brand}>ScholarDrive</Text>
+          <Text style={styles.tagline}>
+            Your Offline-First Academic OS{'\n'}Courses • Timetable • Timer • Notes • Vault
           </Text>
-        </ScrollView>
-      </KeyboardSafe>
+        </FadeSlideIn>
 
-      {/* Clean One-Time OAuth Setup Modal */}
-      <Modal
-        visible={showSetup}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setShowSetup(false)}
-      >
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#0B192C' }}>
-          <KeyboardSafe>
-            <ScrollView contentContainerStyle={{ padding: 20 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <Text style={{ fontSize: 19, fontWeight: '900', color: '#FFFFFF' }}>Google Sign-In Setup</Text>
-                <TouchableOpacity onPress={() => setShowSetup(false)}>
-                  <Text style={{ color: '#38BDF8', fontWeight: '700', fontSize: 15 }}>Done</Text>
-                </TouchableOpacity>
+        <FadeSlideIn delayMs={120} offsetY={16} style={styles.featureList}>
+          {[
+            { icon: 'lock-closed-outline' as const, text: 'AES-256 encrypted Vault (Aadhaar, PAN, IDs)' },
+            { icon: 'cloud-offline-outline' as const, text: '100% offline-first — syncs when internet returns' },
+            { icon: 'logo-google' as const, text: 'Sign in once, link your own Google Drive inside' },
+          ].map((f) => (
+            <View key={f.text} style={styles.featureRow}>
+              <View style={styles.featureIcon}>
+                <Ionicons name={f.icon} size={16} color="#7DD3FC" />
               </View>
-              <Text style={styles.setupHint}>
-                Because ScholarDrive uses ₹0 Bring-Your-Own Google Cloud (no middleman server!), Google requires your free OAuth Web Client ID once. It stays saved permanently on this device!
-              </Text>
-              <LabeledInput
-                theme={{
-                  ...theme,
-                  text: '#F8FAFC',
-                  textSecondary: '#CBD5E1',
-                  textMuted: '#64748B',
-                  surfaceAlt: '#1E293B',
-                  border: '#334155',
-                }}
-                label="Google Web Client ID"
-                value={clientId}
-                onChangeText={setClientId}
-                autoCapitalize="none"
-                placeholder="xxxx.apps.googleusercontent.com"
-              />
-              <LabeledInput
-                theme={{
-                  ...theme,
-                  text: '#F8FAFC',
-                  textSecondary: '#CBD5E1',
-                  textMuted: '#64748B',
-                  surfaceAlt: '#1E293B',
-                  border: '#334155',
-                }}
-                label="Authorized Redirect URI"
-                value={redirectUri}
-                onChangeText={setRedirectUri}
-                autoCapitalize="none"
-                placeholder={DEFAULT_REDIRECT_URI}
-              />
-              <PrimaryButton
-                theme={theme}
-                label="Copy Redirect URI"
-                icon="copy-outline"
-                variant="secondary"
-                style={{ backgroundColor: '#1E293B', borderColor: '#334155', marginBottom: 10 }}
-                onPress={async () => {
-                  await Clipboard.setStringAsync(effectiveRedirect);
-                  showToast('Redirect URI copied!');
-                }}
-              />
-              <PrimaryButton
-                theme={theme}
-                label="Save & Continue with Google"
-                icon="logo-google"
-                onPress={() => {
-                  if (!clientId.trim()) {
-                    showToast('Paste your Web Client ID first.');
-                    return;
-                  }
-                  const cid = clientId.trim();
-                  setShowSetup(false);
-                  setTimeout(() => {
-                    runGoogleLogin(cid).catch(() => {});
-                  }, 300);
-                }}
-              />
-            </ScrollView>
-          </KeyboardSafe>
-        </SafeAreaView>
-      </Modal>
+              <Text style={styles.featureTxt}>{f.text}</Text>
+            </View>
+          ))}
+        </FadeSlideIn>
+
+        <FadeSlideIn delayMs={200} offsetY={16} style={{ width: '100%' }}>
+          <PressableScale
+            haptic
+            scaleTo={0.97}
+            onPress={handleContinueWithGoogle}
+            disabled={busy}
+            style={styles.googleBtn}
+          >
+            <Ionicons name="logo-google" size={20} color="#0F172A" />
+            <Text style={styles.googleBtnTxt}>{busy ? 'Opening Google...' : 'Continue with Google'}</Text>
+          </PressableScale>
+
+          <TouchableOpacity
+            activeOpacity={0.72}
+            onPress={async () => {
+              await completeOfflineOnboarding();
+              showToast('Continuing as Guest (Local-Only Mode).');
+            }}
+            style={styles.guestBtn}
+          >
+            <Text style={styles.guestTxt}>Continue as Guest</Text>
+          </TouchableOpacity>
+        </FadeSlideIn>
+
+        <Text style={styles.footNote}>
+          Zero fees • Log out or switch accounts anytime inside the app
+        </Text>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -245,8 +140,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 28,
+    paddingHorizontal: 26,
+    paddingVertical: 32,
   },
   logoWrap: {
     width: 92,
@@ -264,10 +159,7 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  logoImg: {
-    width: '100%',
-    height: '100%',
-  },
+  logoImg: { width: '100%', height: '100%' },
   brand: {
     fontSize: 32,
     fontWeight: '900',
@@ -284,7 +176,7 @@ const styles = StyleSheet.create({
   },
   featureList: {
     width: '100%',
-    marginVertical: 26,
+    marginVertical: 28,
     gap: 11,
   },
   featureRow: {
@@ -316,33 +208,21 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     borderRadius: 14,
     shadowColor: '#000',
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.25,
     shadowRadius: 12,
     elevation: 5,
   },
   googleBtnTxt: { color: '#0F172A', fontSize: 15.5, fontWeight: '800' },
-  skipBtn: {
-    alignItems: 'center',
-    paddingVertical: 13,
-  },
-  skipTxt: { color: '#7DD3FC', fontSize: 13, fontWeight: '700' },
-  setupToggle: {
-    flexDirection: 'row',
+  guestBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 6,
-    marginTop: 2,
-  },
-  setupToggleTxt: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  setupCard: {
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 14,
-    padding: 13,
+    paddingVertical: 14,
     marginTop: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
   },
-  setupHint: { color: '#CBD5E1', fontSize: 11.5, lineHeight: 16, marginBottom: 10 },
-  footNote: { color: '#64748B', fontSize: 11, textAlign: 'center', marginTop: 22 },
+  guestTxt: { color: '#E2E8F0', fontSize: 14.5, fontWeight: '700' },
+  footNote: { color: '#64748B', fontSize: 11, textAlign: 'center', marginTop: 24 },
 });
