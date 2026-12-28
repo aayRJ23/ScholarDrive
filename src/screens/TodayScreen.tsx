@@ -282,7 +282,7 @@ export function TodayScreen({
                       <PressableScale
                         scaleTo={0.86}
                         onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                           markAttendance(c.subjectId, todayKey, 'present', c.slotId);
                           showToast(`${c.code}: Marked Present`);
                         }}
@@ -298,7 +298,7 @@ export function TodayScreen({
                       <PressableScale
                         scaleTo={0.86}
                         onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
                           markAttendance(c.subjectId, todayKey, 'absent', c.slotId);
                           showToast(`${c.code}: Marked Absent`);
                         }}

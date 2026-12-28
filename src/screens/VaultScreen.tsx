@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import {
   createAudioPlayer,
   RecordingPresets,
@@ -213,6 +214,7 @@ export function VaultScreen({
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       setRecBookmarks([]);
       await recorder.prepareToRecordAsync();
       recorder.record();
@@ -294,10 +296,12 @@ export function VaultScreen({
     }
     const ok = await verifyVaultPin(pinInput.trim(), data.settings.vaultPinHash);
     if (ok) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setVaultUnlocked(true);
       setPinInput('');
       showToast('Vault unlocked.');
     } else {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       showToast('Incorrect PIN — try again.');
     }
   };

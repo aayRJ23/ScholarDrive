@@ -303,7 +303,7 @@ function MainShell() {
                   flex: 1,
                   opacity: screenOpacity,
                   transform: [{ translateY: screenSlide }],
-                  paddingBottom: !isTablet && activeTab !== 'settings' ? 74 + insets.bottom : 0,
+                  paddingBottom: !isTablet && activeTab !== 'settings' ? 86 + insets.bottom : 0,
                 }}
               >
                 {renderScreen()}

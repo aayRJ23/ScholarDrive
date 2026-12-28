@@ -26,9 +26,9 @@ export interface DockGridItem {
   isActive?: boolean;
 }
 
-const ROW_HEIGHT = 64;
+const ROW_HEIGHT = 72;
 const EXTRA_ROWS_COUNT = 2; // Row 2 + Row 3 emerge right beneath Row 1!
-const EXTRA_HEIGHT = ROW_HEIGHT * EXTRA_ROWS_COUNT; // 128px hidden below when collapsed
+const EXTRA_HEIGHT = ROW_HEIGHT * EXTRA_ROWS_COUNT; // 144px hidden below when collapsed
 
 /**
  * Ultra-smooth 60/120fps GPU-accelerated bottom navbar (`useNativeDriver: true`).
@@ -79,6 +79,7 @@ export function MapsDockAndSheet({
   const translateY = useRef(new Animated.Value(expanded ? 0 : EXTRA_HEIGHT)).current;
   const currentOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
   const startOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
+  const lastDetent = useRef<number>(expanded ? 0 : 2);
 
   useEffect(() => {
     const listener = translateY.addListener(({ value }) => {
@@ -110,10 +111,16 @@ export function MapsDockAndSheet({
         const raw = startOffset.current + g.dy;
         const clamped = Math.max(0, Math.min(EXTRA_HEIGHT, raw));
         translateY.setValue(clamped);
+        // Subtle Apple-style detent haptic as you cross each row!
+        const detent = clamped < ROW_HEIGHT * 0.5 ? 0 : clamped < ROW_HEIGHT * 1.4 ? 1 : 2;
+        if (detent !== lastDetent.current) {
+          lastDetent.current = detent;
+          Haptics.selectionAsync().catch(() => {});
+        }
       },
       onPanResponderRelease: (_, g) => {
         const pos = Math.max(0, Math.min(EXTRA_HEIGHT, startOffset.current + g.dy));
-        // Gentle velocity-aware snap: keep where dragged if slow (0, ROW_HEIGHT, or EXTRA_HEIGHT)!
+        // Gentle velocity-aware snap: Row 1 / Row 2 / Full Row 3
         let target: number;
         if (g.vy < -0.5) target = 0;
         else if (g.vy > 0.5) target = EXTRA_HEIGHT;
@@ -121,12 +128,14 @@ export function MapsDockAndSheet({
         else if (pos < ROW_HEIGHT * 1.35) target = ROW_HEIGHT;
         else target = EXTRA_HEIGHT;
 
-        Haptics.selectionAsync().catch(() => {});
+        Haptics.impactAsync(
+          target < EXTRA_HEIGHT ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Soft
+        ).catch(() => {});
         Animated.spring(translateY, {
           toValue: target,
           useNativeDriver: true,
-          damping: 24,
-          stiffness: 260,
+          damping: 25,
+          stiffness: 270,
           mass: 0.85,
         }).start();
         onSetExpanded(target < EXTRA_HEIGHT);
@@ -137,6 +146,17 @@ export function MapsDockAndSheet({
   const backdropOpacity = translateY.interpolate({
     inputRange: [0, EXTRA_HEIGHT],
     outputRange: [0.35, 0],
+    extrapolate: 'clamp',
+  });
+  // Strictly hide Rows 2 & 3 when collapsed so ONLY Row 1 is ever visible!
+  const row2Opacity = translateY.interpolate({
+    inputRange: [ROW_HEIGHT * 0.4, EXTRA_HEIGHT - 12, EXTRA_HEIGHT],
+    outputRange: [1, 0.25, 0],
+    extrapolate: 'clamp',
+  });
+  const row3Opacity = translateY.interpolate({
+    inputRange: [0, ROW_HEIGHT * 0.65, ROW_HEIGHT],
+    outputRange: [1, 0.2, 0],
     extrapolate: 'clamp',
   });
 
@@ -232,7 +252,7 @@ export function MapsDockAndSheet({
             >
               <Ionicons
                 name={item.isActive && item.activeIcon ? item.activeIcon : item.icon}
-                size={20}
+                size={24}
                 color={color}
               />
             </View>
@@ -291,9 +311,13 @@ export function MapsDockAndSheet({
         {/* Row 1: Primary 5 tabs (always visible, moves UP as you pull!) */}
         {renderGridRow(row1, false)}
 
-        {/* Rows 2 & 3: Same 5-column pattern sliding out right underneath Row 1! */}
-        {renderGridRow(row2, true)}
-        {renderGridRow(row3, true)}
+        {/* Rows 2 & 3: Hidden at opacity 0 when collapsed, glide smoothly into view when dragged UP! */}
+        <Animated.View style={{ opacity: row2Opacity }} pointerEvents={expanded ? 'auto' : 'none'}>
+          {renderGridRow(row2, true)}
+        </Animated.View>
+        <Animated.View style={{ opacity: row3Opacity }} pointerEvents={expanded ? 'auto' : 'none'}>
+          {renderGridRow(row3, true)}
+        </Animated.View>
       </Animated.View>
     </View>
   );
@@ -324,13 +348,13 @@ const styles = StyleSheet.create({
   },
   grabWrap: {
     alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 4,
+    paddingTop: 9,
+    paddingBottom: 5,
   },
   grabBar: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
+    width: 40,
+    height: 4.5,
+    borderRadius: 2.25,
   },
   gridRow: {
     flexDirection: 'row',
@@ -342,16 +366,16 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2.5,
+    gap: 3.5,
   },
   pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 4,
+    paddingHorizontal: 15,
+    paddingVertical: 5,
     borderRadius: 99,
     alignItems: 'center',
     justifyContent: 'center',
   },
   lbl: {
-    fontSize: 10.2,
+    fontSize: 10.8,
   },
 });

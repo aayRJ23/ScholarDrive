@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -99,6 +100,7 @@ export function FocusScreen({
   }, [running, endTimestamp, soundId, subjectId, selectedMins, mode, data.subjects, logTimerSession, showToast]);
 
   const startTimer = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const secs = remainingSec > 0 ? remainingSec : selectedMins * 60;
     const target = Date.now() + secs * 1000;
     setEndTimestamp(target);
