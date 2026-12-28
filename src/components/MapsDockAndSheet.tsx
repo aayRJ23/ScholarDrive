@@ -4,44 +4,40 @@ import React, { useEffect, useRef } from 'react';
 import {
   Alert,
   Animated,
-  Easing,
   PanResponder,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { sendInstantTestNotification } from '../services/notifications';
-import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { TabKey } from '../types/models';
-import { Badge } from './UI';
 
-export const DOCK_TABS: {
-  key: TabKey;
+export interface DockGridItem {
+  key: string;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
-  activeIcon: keyof typeof Ionicons.glyphMap;
-}[] = [
-  { key: 'today', label: 'Today', icon: 'sunny-outline', activeIcon: 'sunny' },
-  { key: 'subjects', label: 'Subjects', icon: 'book-outline', activeIcon: 'book' },
-  { key: 'calendar', label: 'Calendar', icon: 'calendar-outline', activeIcon: 'calendar' },
-  { key: 'focus', label: 'Timer', icon: 'timer-outline', activeIcon: 'timer' },
-  { key: 'vault', label: 'Vault', icon: 'folder-outline', activeIcon: 'folder' },
-];
+  activeIcon?: keyof typeof Ionicons.glyphMap;
+  tint?: string;
+  danger?: boolean;
+  onPress: () => void;
+  isActive?: boolean;
+}
 
-const EXPANDED_HEIGHT = 430;
+const ROW_HEIGHT = 64;
+const EXTRA_ROWS_COUNT = 2; // Row 2 + Row 3 emerge right beneath Row 1!
+const EXTRA_HEIGHT = ROW_HEIGHT * EXTRA_ROWS_COUNT; // 128px hidden below when collapsed
 
 /**
- * Google-Maps-inspired flush bottom navbar with seamless upward-sliding sheet.
+ * Ultra-smooth 60/120fps GPU-accelerated bottom navbar (`useNativeDriver: true`).
  *
- * - Collapsed: crisp full-width bottom bar attached right to the screen bottom
- *   with pill-highlighted active tab (just like Google Maps' Explore / You bar).
- * - Drag UP (or tap the handle): a rounded-top sheet rises right ABOVE the navbar
- *   while the EXACT SAME bottom tabs remain pinned right at the bottom!
+ * - Collapsed (translateY = EXTRA_HEIGHT): only Row 1 (5 primary tabs) sits flush at bottom.
+ * - Drag UP: tracks your finger 1:1! Row 1 physically slides UP while Rows 2 & 3
+ *   emerge smoothly right beneath it in the EXACT SAME 5-column icon pattern!
+ * - Stops smoothly wherever you drag/release (snap to Row 1 / Row 2 / Full Row 3).
+ * - Zero JS-thread layout thrashing (pure `transform: [{ translateY }]`!).
  */
 export function MapsDockAndSheet({
   theme,
@@ -52,6 +48,13 @@ export function MapsDockAndSheet({
   onOpenSettings,
   onOpenSearch,
   onOpenCapture,
+  onQuickAction,
+  onToggleTheme,
+  onTestAlert,
+  onCopyBackup,
+  onLogout,
+  isGuest,
+  currentThemeMode,
 }: {
   theme: AppTheme;
   activeTab: TabKey;
@@ -61,380 +64,237 @@ export function MapsDockAndSheet({
   onOpenSettings: () => void;
   onOpenSearch: () => void;
   onOpenCapture: () => void;
+  onQuickAction: (action: 'reminders' | 'notes' | 'voice' | 'vault_ids') => void;
+  onToggleTheme: () => void;
+  onTestAlert: () => void;
+  onCopyBackup: () => void;
+  onLogout: () => void;
+  isGuest: boolean;
+  currentThemeMode: 'system' | 'light' | 'dark';
 }) {
   const insets = useSafeAreaInsets();
-  const data = useAppStore((s) => s.data);
-  const sync = useAppStore((s) => s.sync);
-  const updateSettings = useAppStore((s) => s.updateSettings);
-  const logout = useAppStore((s) => s.logout);
-  const showToast = useAppStore((s) => s.showToast);
+  const safeBottom = Math.max(10, insets.bottom);
 
-  // 0 = collapsed (dock only), 1 = expanded (sheet rises above dock)
-  const expandAnim = useRef(new Animated.Value(expanded ? 1 : 0)).current;
-  const startValRef = useRef(expanded ? 1 : 0);
+  // GPU-only translateY: EXTRA_HEIGHT = collapsed (only Row 1 visible), 0 = fully expanded (all 3 rows visible)
+  const translateY = useRef(new Animated.Value(expanded ? 0 : EXTRA_HEIGHT)).current;
+  const currentOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
+  const startOffset = useRef(expanded ? 0 : EXTRA_HEIGHT);
 
   useEffect(() => {
-    Animated.spring(expandAnim, {
-      toValue: expanded ? 1 : 0,
-      speed: 20,
-      bounciness: expanded ? 5 : 2,
-      useNativeDriver: false,
+    const listener = translateY.addListener(({ value }) => {
+      currentOffset.current = value;
+    });
+    return () => translateY.removeListener(listener);
+  }, [translateY]);
+
+  useEffect(() => {
+    Animated.spring(translateY, {
+      toValue: expanded ? 0 : EXTRA_HEIGHT,
+      useNativeDriver: true,
+      damping: 24,
+      stiffness: 240,
+      mass: 0.85,
     }).start();
-  }, [expanded, expandAnim]);
+  }, [expanded, translateY]);
 
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 5 && Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderGrant: () => {
-        expandAnim.stopAnimation((val) => {
-          startValRef.current = val;
+        translateY.stopAnimation((val) => {
+          startOffset.current = val;
         });
       },
       onPanResponderMove: (_, g) => {
-        const next = Math.max(0, Math.min(1, startValRef.current - g.dy / EXPANDED_HEIGHT));
-        expandAnim.setValue(next);
+        // 1:1 finger tracking — moves UP literally as far as your finger pulls!
+        const raw = startOffset.current + g.dy;
+        const clamped = Math.max(0, Math.min(EXTRA_HEIGHT, raw));
+        translateY.setValue(clamped);
       },
       onPanResponderRelease: (_, g) => {
-        const current = Math.max(0, Math.min(1, startValRef.current - g.dy / EXPANDED_HEIGHT));
-        const shouldOpen = g.vy < -0.45 ? true : g.vy > 0.45 ? false : current > 0.35;
+        const pos = Math.max(0, Math.min(EXTRA_HEIGHT, startOffset.current + g.dy));
+        // Gentle velocity-aware snap: keep where dragged if slow (0, ROW_HEIGHT, or EXTRA_HEIGHT)!
+        let target: number;
+        if (g.vy < -0.5) target = 0;
+        else if (g.vy > 0.5) target = EXTRA_HEIGHT;
+        else if (pos < ROW_HEIGHT * 0.45) target = 0;
+        else if (pos < ROW_HEIGHT * 1.35) target = ROW_HEIGHT;
+        else target = EXTRA_HEIGHT;
+
         Haptics.selectionAsync().catch(() => {});
-        onSetExpanded(shouldOpen);
-        Animated.timing(expandAnim, {
-          toValue: shouldOpen ? 1 : 0,
-          duration: 210,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
+        Animated.spring(translateY, {
+          toValue: target,
+          useNativeDriver: true,
+          damping: 24,
+          stiffness: 260,
+          mass: 0.85,
         }).start();
+        onSetExpanded(target < EXTRA_HEIGHT);
       },
     })
   ).current;
 
-  const sheetHeight = expandAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, EXPANDED_HEIGHT],
-  });
-  const backdropOpacity = expandAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 0.38],
+  const backdropOpacity = translateY.interpolate({
+    inputRange: [0, EXTRA_HEIGHT],
+    outputRange: [0.35, 0],
+    extrapolate: 'clamp',
   });
 
-  const isGuest = !sync.account;
-  const pendingHw = data.homework.filter((h) => !h.completed).length;
-  const activeRems = data.reminders.filter((r) => r.enabled).length;
-
-  const handleLogout = () => {
-    Alert.alert(
-      isGuest ? 'Log Out of Guest Mode?' : 'Log Out?',
-      isGuest
-        ? 'You will return to the Sign-In screen. Your local data stays safe!'
-        : `Sign out of ${sync.account?.email}? Your local data stays safe on this device.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log Out',
-          style: 'destructive',
-          onPress: async () => {
-            onSetExpanded(false);
-            await logout();
-          },
-        },
-      ]
-    );
+  const closeAnd = (fn: () => void) => {
+    Haptics.selectionAsync().catch(() => {});
+    onSetExpanded(false);
+    fn();
   };
 
-  const rows: {
-    key: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    iconBg: string;
-    iconColor: string;
-    title: string;
-    subtitle: string;
-    badge?: { label: string; bg: string; fg: string };
-    danger?: boolean;
-    onPress: () => void;
-  }[] = [
+  // ROW 1 — Always visible at bottom (moves UP smoothly when dragged!)
+  const row1: DockGridItem[] = [
+    { key: 'today', label: 'Today', icon: 'sunny-outline', activeIcon: 'sunny', isActive: activeTab === 'today', onPress: () => closeAnd(() => onSelectTab('today')) },
+    { key: 'subjects', label: 'Subjects', icon: 'book-outline', activeIcon: 'book', isActive: activeTab === 'subjects', onPress: () => closeAnd(() => onSelectTab('subjects')) },
+    { key: 'calendar', label: 'Calendar', icon: 'calendar-outline', activeIcon: 'calendar', isActive: activeTab === 'calendar', onPress: () => closeAnd(() => onSelectTab('calendar')) },
+    { key: 'focus', label: 'Timer', icon: 'timer-outline', activeIcon: 'timer', isActive: activeTab === 'focus', onPress: () => closeAnd(() => onSelectTab('focus')) },
+    { key: 'vault', label: 'Vault', icon: 'folder-outline', activeIcon: 'folder', isActive: activeTab === 'vault', onPress: () => closeAnd(() => onSelectTab('vault')) },
+  ];
+
+  // ROW 2 — Same 5-column pattern revealed directly below Row 1!
+  const row2: DockGridItem[] = [
+    { key: 'reminders', label: 'Alerts', icon: 'alarm-outline', tint: theme.warning, onPress: () => closeAnd(() => onQuickAction('reminders')) },
+    { key: 'notes', label: 'Notes', icon: 'document-text-outline', tint: theme.primary, onPress: () => closeAnd(() => onQuickAction('notes')) },
+    { key: 'voice', label: 'Voice', icon: 'mic-outline', tint: theme.accent, onPress: () => closeAnd(() => onQuickAction('voice')) },
+    { key: 'search', label: 'Search', icon: 'search-outline', tint: theme.textSecondary, onPress: () => closeAnd(onOpenSearch) },
+    { key: 'add', label: 'Quick +', icon: 'add-circle-outline', tint: theme.primary, onPress: () => closeAnd(onOpenCapture) },
+  ];
+
+  // ROW 3 — Same 5-column pattern revealed below Row 2!
+  const row3: DockGridItem[] = [
+    { key: 'settings', label: 'Drive', icon: 'cloud-outline', activeIcon: 'cloud', isActive: activeTab === 'settings', tint: theme.primary, onPress: () => closeAnd(onOpenSettings) },
+    { key: 'ids', label: 'ID Vault', icon: 'shield-checkmark-outline', tint: theme.success, onPress: () => closeAnd(() => onQuickAction('vault_ids')) },
     {
-      key: 'account',
-      icon: isGuest ? 'person-outline' : 'logo-google',
-      iconBg: isGuest ? theme.warningSoft : theme.primarySoft,
-      iconColor: isGuest ? theme.warning : theme.primary,
-      title: sync.account ? sync.account.name : `Guest • ${data.settings.userName}`,
-      subtitle: sync.account
-        ? `${sync.account.email}${sync.account.driveConnected ? ' • 5TB Drive Linked' : ' • Drive not linked yet'}`
-        : 'Local-only mode — tap to sign in with Google',
-      badge: {
-        label: sync.account?.driveConnected ? 'DRIVE ✓' : sync.account ? 'GOOGLE' : 'GUEST',
-        bg: sync.account?.driveConnected ? theme.successSoft : sync.account ? theme.primarySoft : theme.warningSoft,
-        fg: sync.account?.driveConnected ? theme.success : sync.account ? theme.primary : theme.warning,
-      },
+      key: 'theme',
+      label: currentThemeMode === 'dark' ? 'Dark' : currentThemeMode === 'light' ? 'Light' : 'Auto',
+      icon: currentThemeMode === 'dark' ? 'moon-outline' : currentThemeMode === 'light' ? 'sunny-outline' : 'contrast-outline',
       onPress: () => {
-        onSetExpanded(false);
-        onOpenSettings();
+        Haptics.selectionAsync().catch(() => {});
+        onToggleTheme();
       },
     },
-    {
-      key: 'settings',
-      icon: 'cloud-outline',
-      iconBg: theme.primarySoft,
-      iconColor: theme.primary,
-      title: 'Full Settings & Google Drive Sync',
-      subtitle: 'Connect 5TB Drive, sync now, backups & alarm sounds',
-      onPress: () => {
-        onSetExpanded(false);
-        onOpenSettings();
-      },
-    },
-    {
-      key: 'reminders',
-      icon: 'alarm-outline',
-      iconBg: theme.warningSoft,
-      iconColor: theme.warning,
-      title: 'TA Biometric & Daily Reminders',
-      subtitle: `${activeRems} active alert${activeRems === 1 ? '' : 's'} • ${pendingHw} pending homework`,
-      onPress: () => {
-        onSetExpanded(false);
-        onSelectTab('focus');
-      },
-    },
-    {
-      key: 'subjects',
-      icon: 'school-outline',
-      iconBg: theme.accentSoft,
-      iconColor: theme.accent,
-      title: 'Subjects & Attendance Overview',
-      subtitle: `${data.subjects.length} courses/duties • ${data.notes.length} notes saved`,
-      onPress: () => {
-        onSetExpanded(false);
-        onSelectTab('subjects');
-      },
-    },
-    {
-      key: 'vault',
-      icon: 'shield-checkmark-outline',
-      iconBg: theme.successSoft,
-      iconColor: theme.success,
-      title: 'Encrypted Personal Vault',
-      subtitle: `${data.vaultDocs.length} AES-256 doc${data.vaultDocs.length === 1 ? '' : 's'} • Face ID / PIN`,
-      onPress: () => {
-        onSetExpanded(false);
-        onSelectTab('vault');
-      },
-    },
+    { key: 'backup', label: 'Backup', icon: 'copy-outline', onPress: () => closeAnd(onCopyBackup) },
     {
       key: 'logout',
+      label: isGuest ? 'Exit Guest' : 'Log Out',
       icon: 'log-out-outline',
-      iconBg: theme.dangerSoft,
-      iconColor: theme.danger,
-      title: isGuest ? 'Log Out of Guest Mode' : 'Log Out / Switch Google Account',
-      subtitle: 'Returns to Sign-In screen (local data stays safe)',
       danger: true,
-      onPress: handleLogout,
+      onPress: () => {
+        Alert.alert(
+          isGuest ? 'Log Out of Guest Mode?' : 'Log Out?',
+          'Returns to the Sign-In screen. Your local data stays safe on this device.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Log Out',
+              style: 'destructive',
+              onPress: () => {
+                onSetExpanded(false);
+                onLogout();
+              },
+            },
+          ]
+        );
+      },
     },
   ];
 
+  const renderGridRow = (items: DockGridItem[], showDivider = false) => (
+    <View
+      style={[
+        styles.gridRow,
+        showDivider && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderLight },
+      ]}
+    >
+      {items.map((item) => {
+        const color = item.danger
+          ? theme.danger
+          : item.isActive
+            ? theme.primary
+            : item.tint || theme.textMuted;
+        return (
+          <TouchableOpacity
+            key={item.key}
+            activeOpacity={0.68}
+            onPress={item.onPress}
+            style={styles.tabCell}
+          >
+            <View
+              style={[
+                styles.pill,
+                item.isActive && { backgroundColor: theme.primarySoft },
+                item.danger && { backgroundColor: theme.dangerSoft },
+              ]}
+            >
+              <Ionicons
+                name={item.isActive && item.activeIcon ? item.activeIcon : item.icon}
+                size={20}
+                color={color}
+              />
+            </View>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.lbl,
+                {
+                  color: item.danger ? theme.danger : item.isActive ? theme.primary : theme.textMuted,
+                  fontWeight: item.isActive || item.danger ? '800' : '600',
+                },
+              ]}
+            >
+              {item.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      {/* Dimmed backdrop when expanded */}
+      {/* Subtle backdrop — tap anywhere above to smoothly slide down */}
       {expanded ? (
         <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => onSetExpanded(false)} />
         </Animated.View>
       ) : null}
 
-      {/* Docked Bottom Container (Sheet + Pinned Bottom Navbar) */}
-      <View
+      {/* Pure GPU-translated docked panel — Row 1 slides UP, Rows 2 & 3 emerge right beneath it! */}
+      <Animated.View
+        {...pan.panHandlers}
         style={[
-          styles.anchor,
+          styles.panel,
           {
             backgroundColor: theme.surface,
             borderTopColor: theme.border,
+            paddingBottom: safeBottom,
+            transform: [{ translateY }],
           },
         ]}
       >
-        {/* Expandable Google-Maps-style Drawer ABOVE the Navbar */}
-        <Animated.View
-          style={[
-            styles.sheetContainer,
-            {
-              height: sheetHeight,
-              backgroundColor: theme.surface,
-            },
-          ]}
+        {/* Drag Handle */}
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            onSetExpanded(!expanded);
+          }}
+          style={styles.grabWrap}
         >
-          {/* Sheet Header */}
-          <View {...pan.panHandlers} style={styles.sheetHead}>
-            <View>
-              <Text style={[styles.sheetTitle, { color: theme.text }]}>You &amp; Quick Menu</Text>
-              <Text style={[styles.sheetSub, { color: theme.textMuted }]}>
-                Swipe down or tap a tab to collapse
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={async () => {
-                const ok = await sendInstantTestNotification();
-                showToast(ok ? 'Test alert firing in 2s!' : 'Enable notifications in iOS Settings.');
-              }}
-              style={[styles.bellBtn, { backgroundColor: theme.surfaceAlt }]}
-            >
-              <Ionicons name="notifications-outline" size={19} color={theme.text} />
-            </TouchableOpacity>
-          </View>
+          <View style={[styles.grabBar, { backgroundColor: theme.border }]} />
+        </TouchableOpacity>
 
-          {/* Horizontal Quick Pills (just like Google Maps Saved / Reviewed / Area) */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.pillStrip}
-            style={{ maxHeight: 42, marginBottom: 6 }}
-          >
-            <TouchableOpacity
-              onPress={() => {
-                onSetExpanded(false);
-                onOpenSearch();
-              }}
-              style={[styles.qPill, { backgroundColor: theme.surfaceAlt, borderColor: theme.borderLight }]}
-            >
-              <Ionicons name="search" size={14} color={theme.text} />
-              <Text style={[styles.qPillTxt, { color: theme.text }]}>Search</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                onSetExpanded(false);
-                onOpenCapture();
-              }}
-              style={[styles.qPill, { backgroundColor: theme.surfaceAlt, borderColor: theme.borderLight }]}
-            >
-              <Ionicons name="add-circle-outline" size={14} color={theme.primary} />
-              <Text style={[styles.qPillTxt, { color: theme.primary }]}>Quick Add</Text>
-            </TouchableOpacity>
-            {(['system', 'light', 'dark'] as const).map((mode) => {
-              const active = data.settings.theme === mode;
-              return (
-                <TouchableOpacity
-                  key={mode}
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    updateSettings({ theme: mode });
-                  }}
-                  style={[
-                    styles.qPill,
-                    {
-                      backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
-                      borderColor: active ? theme.primary : theme.borderLight,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={mode === 'dark' ? 'moon-outline' : mode === 'light' ? 'sunny-outline' : 'contrast-outline'}
-                    size={13}
-                    color={active ? theme.primary : theme.textSecondary}
-                  />
-                  <Text style={[styles.qPillTxt, { color: active ? theme.primary : theme.textSecondary }]}>
-                    {mode.charAt(0).toUpperCase() + mode.slice(1)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+        {/* Row 1: Primary 5 tabs (always visible, moves UP as you pull!) */}
+        {renderGridRow(row1, false)}
 
-          {/* List Rows (Google Maps "You" layout) */}
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10 }}>
-            {rows.map((r, idx) => (
-              <TouchableOpacity
-                key={r.key}
-                activeOpacity={0.7}
-                onPress={r.onPress}
-                style={[
-                  styles.listRow,
-                  idx < rows.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.borderLight },
-                ]}
-              >
-                <View style={[styles.rowIcon, { backgroundColor: r.iconBg }]}>
-                  <Ionicons name={r.icon} size={19} color={r.iconColor} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.rowTitle, { color: r.danger ? theme.danger : theme.text }]}
-                  >
-                    {r.title}
-                  </Text>
-                  <Text numberOfLines={1} style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 1 }}>
-                    {r.subtitle}
-                  </Text>
-                </View>
-                {r.badge ? (
-                  <Badge label={r.badge.label} bg={r.badge.bg} fg={r.badge.fg} />
-                ) : (
-                  <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
-                )}
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </Animated.View>
-
-        {/* Grab Handle Strip RIGHT above the flush bottom navbar */}
-        <View {...pan.panHandlers}>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              Haptics.selectionAsync().catch(() => {});
-              onSetExpanded(!expanded);
-            }}
-            style={styles.grabArea}
-          >
-            <View style={[styles.grabPill, { backgroundColor: theme.border }]} />
-          </TouchableOpacity>
-
-          {/* Pinned Flush Bottom Navbar (EXACTLY like Google Maps!) */}
-          <View
-            style={[
-              styles.navbar,
-              { paddingBottom: Math.max(10, insets.bottom) },
-            ]}
-          >
-            {DOCK_TABS.map((t) => {
-              const active = !expanded && activeTab === t.key;
-              return (
-                <TouchableOpacity
-                  key={t.key}
-                  activeOpacity={0.72}
-                  onPress={() => {
-                    if (expanded) onSetExpanded(false);
-                    onSelectTab(t.key);
-                  }}
-                  style={styles.tabBtn}
-                >
-                  <View
-                    style={[
-                      styles.tabPill,
-                      active && { backgroundColor: theme.primarySoft },
-                    ]}
-                  >
-                    <Ionicons
-                      name={active ? t.activeIcon : t.icon}
-                      size={20}
-                      color={active ? theme.primary : theme.textMuted}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.tabLbl,
-                      {
-                        color: active ? theme.primary : theme.textMuted,
-                        fontWeight: active ? '800' : '600',
-                      },
-                    ]}
-                  >
-                    {t.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </View>
+        {/* Rows 2 & 3: Same 5-column pattern sliding out right underneath Row 1! */}
+        {renderGridRow(row2, true)}
+        {renderGridRow(row3, true)}
+      </Animated.View>
     </View>
   );
 }
@@ -448,99 +308,50 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: '#0B192C',
   },
-  anchor: {
+  panel: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.14,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: -3 },
+    elevation: 14,
   },
-  sheetContainer: {
-    overflow: 'hidden',
-    paddingHorizontal: 16,
-  },
-  sheetHead: {
-    flexDirection: 'row',
+  grabWrap: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 12,
-    paddingBottom: 10,
-  },
-  sheetTitle: { fontSize: 19, fontWeight: '900', letterSpacing: -0.3 },
-  sheetSub: { fontSize: 11.5, marginTop: 1 },
-  bellBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pillStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingVertical: 2,
-  },
-  qPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1,
-  },
-  qPillTxt: { fontSize: 12, fontWeight: '700' },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    paddingVertical: 10,
-  },
-  rowIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowTitle: { fontSize: 13.8, fontWeight: '700' },
-  grabArea: {
-    alignItems: 'center',
-    paddingTop: 7,
+    paddingTop: 8,
     paddingBottom: 4,
   },
-  grabPill: {
+  grabBar: {
     width: 38,
     height: 4,
     borderRadius: 2,
   },
-  navbar: {
+  gridRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 2,
+    height: ROW_HEIGHT,
     paddingHorizontal: 4,
   },
-  tabBtn: {
+  tabCell: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 2.5,
   },
-  tabPill: {
+  pill: {
     paddingHorizontal: 14,
-    paddingVertical: 3.5,
+    paddingVertical: 4,
     borderRadius: 99,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabLbl: { fontSize: 10 },
+  lbl: {
+    fontSize: 10.2,
+  },
 });

@@ -140,7 +140,7 @@ export function PulseDot({ color, size = 8 }: { color: string; size?: number }) 
 }
 
 /**
- * Smooth width-animated progress bar (Attendance & Focus Timer).
+ * Pure GPU-accelerated progress bar (scaleX + useNativeDriver: true → zero lag!).
  */
 export function AnimatedProgressBar({
   progress,
@@ -153,25 +153,30 @@ export function AnimatedProgressBar({
   fillColor: string;
   height?: number;
 }) {
-  const anim = useRef(new Animated.Value(Math.max(0, Math.min(1, progress)))).current;
+  const clamped = Math.max(0, Math.min(1, progress));
+  const anim = useRef(new Animated.Value(clamped)).current;
 
   useEffect(() => {
     Animated.timing(anim, {
-      toValue: Math.max(0, Math.min(1, progress)),
-      duration: 360,
+      toValue: clamped,
+      duration: 300,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
-  }, [anim, progress]);
-
-  const width = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0%', '100%'],
-  });
+  }, [anim, clamped]);
 
   return (
     <View style={{ width: '100%', height, borderRadius: height / 2, backgroundColor: trackColor, overflow: 'hidden' }}>
-      <Animated.View style={{ width, height: '100%', borderRadius: height / 2, backgroundColor: fillColor }} />
+      <Animated.View
+        style={{
+          width: '100%',
+          height: '100%',
+          borderRadius: height / 2,
+          backgroundColor: fillColor,
+          transformOrigin: 'left',
+          transform: [{ scaleX: anim }],
+        }}
+      />
     </View>
   );
 }

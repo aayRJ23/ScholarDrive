@@ -38,7 +38,15 @@ import { AttachmentMeta, VaultDoc, VoiceBookmark } from '../types/models';
 import { formatDuration, formatRelativeTime } from '../utils/date';
 import { createId, formatBytes } from '../utils/id';
 
-export function VaultScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
+export function VaultScreen({
+  theme,
+  onOpenDrawer,
+  initialSection,
+}: {
+  theme: AppTheme;
+  onOpenDrawer?: () => void;
+  initialSection?: 'notes' | 'voice' | 'vault';
+}) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const vaultUnlocked = useAppStore((s) => s.vaultUnlocked);
@@ -53,7 +61,11 @@ export function VaultScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDr
   const deleteVaultDoc = useAppStore((s) => s.deleteVaultDoc);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [section, setSection] = useState<'notes' | 'voice' | 'vault'>('notes');
+  const [section, setSection] = useState<'notes' | 'voice' | 'vault'>(initialSection || 'notes');
+
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
 
   // Note modal
   const [noteOpen, setNoteOpen] = useState(false);

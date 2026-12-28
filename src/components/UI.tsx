@@ -30,11 +30,6 @@ export function Card({
     borderWidth: 1,
     borderRadius: 16,
     padding: 13,
-    shadowColor: '#0B192C',
-    shadowOpacity: theme.isDark ? 0.25 : 0.045,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: theme.isDark ? 0 : 1,
   };
   if (onPress) {
     return (

@@ -29,7 +29,15 @@ const PRESETS = [
   { label: '5m Break', mins: 5, mode: 'break' as const },
 ];
 
-export function FocusScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
+export function FocusScreen({
+  theme,
+  onOpenDrawer,
+  initialSubTab,
+}: {
+  theme: AppTheme;
+  onOpenDrawer?: () => void;
+  initialSubTab?: 'timer' | 'reminders';
+}) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const logTimerSession = useAppStore((s) => s.logTimerSession);
@@ -38,7 +46,11 @@ export function FocusScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDr
   const deleteReminder = useAppStore((s) => s.deleteReminder);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [tab, setTab] = useState<'timer' | 'reminders'>('timer');
+  const [tab, setTab] = useState<'timer' | 'reminders'>(initialSubTab || 'timer');
+
+  useEffect(() => {
+    if (initialSubTab) setTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Background-safe timestamp-based timer state
   const [selectedMins, setSelectedMins] = useState(data.settings.defaultFocusMins || 25);

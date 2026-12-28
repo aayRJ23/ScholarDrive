@@ -3,9 +3,10 @@ import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
 import { PersistedData, SyncState } from '../types/models';
 import { safeJsonParse } from '../utils/id';
 
-const DATA_KEY = '@scholardrive/data_v1';
-const BACKUP_KEY = '@scholardrive/data_backup_v1';
-const SYNC_META_KEY = '@scholardrive/sync_meta_v1';
+// Schema v2 keys — automatically resets any old v1 dummy data & cached dummy users!
+const DATA_KEY = '@scholardrive/data_v2';
+const BACKUP_KEY = '@scholardrive/data_backup_v2';
+const SYNC_META_KEY = '@scholardrive/sync_meta_v2';
 
 export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
   const defaults = buildDefaultData();
@@ -32,6 +33,8 @@ export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
 
 export async function loadPersistedData(): Promise<{ data: PersistedData; recoveredFromBackup: boolean }> {
   try {
+    // One-time cleanup of old v1 dummy data keys
+    AsyncStorage.multiRemove(['@scholardrive/data_v1', '@scholardrive/data_backup_v1', '@scholardrive/sync_meta_v1']).catch(() => {});
     const raw = await AsyncStorage.getItem(DATA_KEY);
     if (raw) {
       const parsed = safeJsonParse<Partial<PersistedData> | null>(raw, null);
