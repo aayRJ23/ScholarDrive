@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { AppTheme } from '../theme/theme';
 import { SyncState } from '../types/models';
 import { formatRelativeTime } from '../utils/date';
@@ -34,6 +34,11 @@ export function StatusBanner({ theme, sync, onPress }: Props) {
     text = sync.lastError?.toLowerCase().includes('expired')
       ? 'Drive session expired — tap to reconnect & fetch'
       : `Sync issue — tap to fix (${sync.pendingChanges} queued locally)`;
+  } else if (sync.status === 'synced' && sync.account?.driveConnected && sync.account.hasDriveScope === false) {
+    bg = theme.primarySoft;
+    fg = theme.primary;
+    icon = 'cloud-outline';
+    text = 'Drive linked • Tap to resume automatic sync';
   } else if (sync.status === 'synced' && sync.account?.driveConnected) {
     bg = theme.successSoft;
     fg = theme.success;
@@ -53,7 +58,11 @@ export function StatusBanner({ theme, sync, onPress }: Props) {
 
   return (
     <TouchableOpacity activeOpacity={0.75} onPress={onPress} style={[styles.bar, { backgroundColor: bg }]}>
-      <Ionicons name={icon} size={15} color={fg} />
+      {sync.status === 'syncing' ? (
+        <ActivityIndicator size="small" color={fg} />
+      ) : (
+        <Ionicons name={icon} size={15} color={fg} />
+      )}
       <Text numberOfLines={1} style={[styles.text, { color: fg }]}>
         {text}
       </Text>

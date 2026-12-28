@@ -67,10 +67,16 @@ export function computeAttendanceStats(
     message = `Attend next ${mustAttend} class${mustAttend === 1 ? '' : 'es'} to reach ${targetPct}%`;
   } else if (percentage < targetPct + 5) {
     status = 'borderline';
-    message = `Close to ${targetPct}% target — keep attending regularly`;
+    message =
+      canSkip > 0
+        ? `Close to ${targetPct}% — can skip ${canSkip} class${canSkip === 1 ? '' : 'es'}`
+        : `Close to ${targetPct}% target — keep attending regularly`;
   } else {
     status = 'safe';
-    message = `On track — meeting your ${targetPct}% target`;
+    message =
+      canSkip > 0
+        ? `Safe — can skip up to ${canSkip} class${canSkip === 1 ? '' : 'es'} & stay ≥ ${targetPct}%`
+        : `On track — meeting your ${targetPct}% target`;
   }
 
   return {
@@ -80,7 +86,7 @@ export function computeAttendanceStats(
     totalHeld,
     percentage,
     status,
-    canSkip: 0,
+    canSkip,
     mustAttend,
     message,
   };

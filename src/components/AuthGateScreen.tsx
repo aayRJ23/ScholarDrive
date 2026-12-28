@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   ScrollView,
@@ -12,9 +13,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GOOGLE_OAUTH_CONFIG } from '../config/oauth';
 import { launchGoogleOAuth } from '../services/googleAuth';
-import { fetchGoogleUserProfile } from '../services/googleDrive';
+import { fetchGoogleUserProfile, GOOGLE_DRIVE_SCOPES } from '../services/googleDrive';
+import { loadSavedDriveLinks } from '../services/storage';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
+import { getDriveLinkForEmail, mergeDriveLinkRegistries } from '../utils/driveLinks';
 import { FadeSlideIn, PressableScale } from './Motion';
 
 // Login-only scopes first — Drive sync is enabled cleanly INSIDE the app!
@@ -26,10 +29,12 @@ const LOGIN_SCOPES = ['openid', 'profile', 'email'];
  */
 export function AuthGateScreen({ theme }: { theme: AppTheme }) {
   const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
+  const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
   const completeOfflineOnboarding = useAppStore((s) => s.completeOfflineOnboarding);
   const showToast = useAppStore((s) => s.showToast);
 
   const [busy, setBusy] = useState(false);
+  const [syncStage, setSyncStage] = useState<string | null>(null);
 
   const handleContinueWithGoogle = async () => {
     const cid = GOOGLE_OAUTH_CONFIG.webClientId;
@@ -42,6 +47,7 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
     }
 
     setBusy(true);
+    setSyncStage('Signing you in with Google...');
     try {
       const res = await launchGoogleOAuth({
         clientId: cid,
@@ -54,19 +60,59 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
         return;
       }
       const profile = await fetchGoogleUserProfile(res.accessToken);
-      await signInWithGoogleAccount({
+      const baseAcc = {
         email: profile.email,
         name: profile.name,
         picture: profile.picture,
         accessToken: res.accessToken,
         expiresAt: Date.now() + (res.expiresIn || 3600) * 1000,
+      };
+
+      // Check if THIS Google account already has a saved Drive link!
+      // Account B (never linked) enters straight away as blank;
+      // Account A (already linked) auto-resumes & syncs Drive with a smooth loader!
+      const persistedLinks = await loadSavedDriveLinks();
+      const allLinks = mergeDriveLinkRegistries(persistedLinks, useAppStore.getState().sync.savedDriveLinks);
+      const rememberedDrive = getDriveLinkForEmail(allLinks, profile.email);
+
+      if (rememberedDrive?.clientId) {
+        setSyncStage(`Welcome back, ${profile.name.split(' ')[0]}! Syncing your Google Drive...`);
+        const driveRes = await launchGoogleOAuth({
+          clientId: rememberedDrive.clientId,
+          scopes: GOOGLE_DRIVE_SCOPES,
+          proxyRedirectUri: GOOGLE_OAUTH_CONFIG.redirectUri,
+          loginHint: profile.email,
+        });
+
+        if (driveRes.ok && driveRes.accessToken) {
+          await connectGoogleAccount(
+            {
+              ...baseAcc,
+              accessToken: driveRes.accessToken,
+              expiresAt: Date.now() + (driveRes.expiresIn || 3600) * 1000,
+              rootFolderId: rememberedDrive.rootFolderId,
+              syncFileId: rememberedDrive.syncFileId,
+              driveConnected: true,
+              hasDriveScope: true,
+            },
+            rememberedDrive.clientId
+          );
+          showToast(`Welcome back, ${profile.name.split(' ')[0]} — Drive synced!`);
+          return;
+        }
+      }
+
+      await signInWithGoogleAccount({
+        ...baseAcc,
         driveConnected: false,
+        hasDriveScope: false,
       });
       showToast(`Welcome, ${profile.name.split(' ')[0]}!`);
     } catch (err) {
       Alert.alert('Sign-in failed', err instanceof Error ? err.message : 'Please try again.');
     } finally {
       setBusy(false);
+      setSyncStage(null);
     }
   };
 
@@ -130,6 +176,16 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
           Zero fees • Log out or switch accounts anytime inside the app
         </Text>
       </ScrollView>
+
+      {busy && syncStage ? (
+        <View style={styles.syncOverlay}>
+          <View style={styles.syncCard}>
+            <ActivityIndicator size="large" color="#38BDF8" />
+            <Text style={styles.syncTitle}>{syncStage}</Text>
+            <Text style={styles.syncSub}>Please wait a moment...</Text>
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -225,4 +281,29 @@ const styles = StyleSheet.create({
   },
   guestTxt: { color: '#E2E8F0', fontSize: 14.5, fontWeight: '700' },
   footNote: { color: '#64748B', fontSize: 11, textAlign: 'center', marginTop: 24 },
+  syncOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(11, 25, 44, 0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+  },
+  syncCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#132742',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.28)',
+    paddingVertical: 26,
+    paddingHorizontal: 22,
+    alignItems: 'center',
+    gap: 10,
+  },
+  syncTitle: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '800', textAlign: 'center' },
+  syncSub: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600', textAlign: 'center' },
 });

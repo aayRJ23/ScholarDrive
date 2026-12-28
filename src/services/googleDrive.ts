@@ -13,14 +13,38 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file', // Least-privilege scope — easy verification!
 ];
 
-async function driveFetch(url: string, accessToken: string, options: RequestInit = {}): Promise<Response> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      ...(options.headers || {}),
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Network request timed out — check your internet and try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function driveFetch(
+  url: string,
+  accessToken: string,
+  options: RequestInit = {},
+  timeoutMs = 25_000
+): Promise<Response> {
+  const res = await fetchWithTimeout(
+    url,
+    {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(options.headers || {}),
+      },
     },
-  });
+    timeoutMs
+  );
   if (res.status === 401) {
     throw new Error('GOOGLE_TOKEN_EXPIRED');
   }
@@ -36,9 +60,12 @@ export async function fetchGoogleUserProfile(accessToken: string): Promise<{
   name: string;
   picture?: string;
 }> {
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const res = await fetchWithTimeout(
+    'https://www.googleapis.com/oauth2/v3/userinfo',
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+    15_000
+  );
+  if (res.status === 401) throw new Error('GOOGLE_TOKEN_EXPIRED');
   if (!res.ok) throw new Error('Could not fetch Google profile.');
   const json = (await res.json()) as { email?: string; name?: string; picture?: string };
   return {
@@ -456,78 +483,4 @@ export async function deleteAllScholarDriveDataFromDrive(
   return { deletedCount };
 }
 
-/**
- * Deterministic timestamp-based merge WITH deletion tombstones (`deletedIds`).
- * Deleted items never resurrect from Google Drive, and offline edits from multiple devices merge cleanly
- * into ONE single `db_sync.json`!
- */
-export function mergePersistedData(local: PersistedData, remote: PersistedData): {
-  merged: PersistedData;
-  hadConflict: boolean;
-} {
-  const localTime = new Date(local.updatedAt || 0).getTime();
-  const remoteTime = new Date(remote.updatedAt || 0).getTime();
-  let hadConflict = false;
-
-  // Merge deletion tombstones (keep latest deletion timestamp per ID, prune > 30 days old)
-  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const mergedDeletedIds: Record<string, string> = {};
-  const addTombstones = (src?: Record<string, string>) => {
-    if (!src) return;
-    for (const [id, iso] of Object.entries(src)) {
-      const ts = new Date(iso).getTime();
-      if (!ts || ts < cutoff) continue;
-      const prevTs = mergedDeletedIds[id] ? new Date(mergedDeletedIds[id]).getTime() : 0;
-      if (ts >= prevTs) mergedDeletedIds[id] = iso;
-    }
-  };
-  addTombstones(remote.deletedIds);
-  addTombstones(local.deletedIds);
-
-  function mergeById<T extends { id: string; updatedAt?: string; createdAt?: string; completedAt?: string }>(
-    a: T[],
-    b: T[]
-  ): T[] {
-    const map = new Map<string, T>();
-    const stampOf = (item: T) => new Date(item.updatedAt || item.completedAt || item.createdAt || 0).getTime();
-    for (const item of b) map.set(item.id, item);
-    for (const item of a) {
-      const prev = map.get(item.id);
-      if (prev && stampOf(item) !== stampOf(prev) && JSON.stringify(item) !== JSON.stringify(prev)) {
-        hadConflict = true;
-      }
-      if (!prev || stampOf(item) >= stampOf(prev)) {
-        map.set(item.id, item);
-      }
-    }
-    // Drop any item that was deleted at or after its last update!
-    const result: T[] = [];
-    for (const item of map.values()) {
-      const deletedIso = mergedDeletedIds[item.id];
-      if (deletedIso && new Date(deletedIso).getTime() >= stampOf(item)) {
-        continue;
-      }
-      result.push(item);
-    }
-    return result;
-  }
-
-  const newerSettings = localTime >= remoteTime ? local.settings : remote.settings;
-  const merged: PersistedData = {
-    schemaVersion: Math.max(local.schemaVersion, remote.schemaVersion),
-    updatedAt: new Date(Math.max(localTime, remoteTime, Date.now())).toISOString(),
-    settings: newerSettings,
-    subjects: mergeById(local.subjects, remote.subjects),
-    attendance: mergeById(local.attendance, remote.attendance),
-    homework: mergeById(local.homework, remote.homework),
-    reminders: mergeById(local.reminders, remote.reminders),
-    calendarEvents: mergeById(local.calendarEvents, remote.calendarEvents),
-    notes: mergeById(local.notes, remote.notes),
-    voiceMemos: mergeById(local.voiceMemos, remote.voiceMemos),
-    vaultDocs: mergeById(local.vaultDocs, remote.vaultDocs),
-    timerSessions: mergeById(local.timerSessions, remote.timerSessions),
-    deletedIds: mergedDeletedIds,
-  };
-
-  return { merged, hadConflict };
-}
+export { mergePersistedData } from '../utils/merge';

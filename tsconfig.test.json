@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "ignoreDeprecations": "6.0",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": [],
+    "outDir": ".test-dist",
+    "rootDir": "."
+  },
+  "include": [
+    "src/types/models.ts",
+    "src/utils/attendance.ts",
+    "src/utils/date.ts",
+    "src/utils/driveLinks.ts",
+    "src/utils/merge.ts",
+    "src/utils/smartParse.ts",
+    "tests/**/*.ts"
+  ]
+}

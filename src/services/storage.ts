@@ -1,12 +1,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
-import { PersistedData, SyncState } from '../types/models';
+import { PersistedData, SavedDriveLink, SyncState } from '../types/models';
+import { mergeDriveLinkRegistries } from '../utils/driveLinks';
 import { safeJsonParse } from '../utils/id';
 
 // Schema v4 keys — wipes ALL prior v1/v2/v3 data, cached users & old Drive links for a 100% clean scratch start!
 const DATA_KEY = '@scholardrive/data_v4';
 const BACKUP_KEY = '@scholardrive/data_backup_v4';
 const SYNC_META_KEY = '@scholardrive/sync_meta_v4';
+// Separate per-email Drive link registry (non-secret Client ID + folder/file IDs) that survives logout
+// so Account A stays linked when switching A -> B -> A, while Account B always sees blank!
+const DRIVE_LINKS_KEY = '@scholardrive/drive_links_by_email_v1';
+const DRIVE_LINKS_SECURE_KEY = 'scholardrive_drive_links_registry_v1';
+const ACCESS_TOKEN_SECURE_KEY = 'scholardrive_google_access_token_v1';
 
 const LEGACY_KEYS = [
   '@scholardrive/data_v1',
@@ -87,11 +95,99 @@ export async function savePersistedData(data: PersistedData): Promise<void> {
   }
 }
 
+async function saveSecureAccessToken(token?: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    if (token) {
+      await SecureStore.setItemAsync(ACCESS_TOKEN_SECURE_KEY, token, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    } else {
+      await SecureStore.deleteItemAsync(ACCESS_TOKEN_SECURE_KEY);
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+async function loadSecureAccessToken(): Promise<string> {
+  if (Platform.OS === 'web') return '';
+  try {
+    return (await SecureStore.getItemAsync(ACCESS_TOKEN_SECURE_KEY)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function loadSavedDriveLinks(): Promise<Record<string, SavedDriveLink>> {
+  let asyncLinks: Record<string, SavedDriveLink> = {};
+  let secureLinks: Record<string, SavedDriveLink> = {};
+  try {
+    const raw = await AsyncStorage.getItem(DRIVE_LINKS_KEY);
+    const parsed = safeJsonParse<Record<string, SavedDriveLink>>(raw, {});
+    if (parsed && typeof parsed === 'object') asyncLinks = parsed;
+  } catch {
+    // ignore
+  }
+  if (Platform.OS !== 'web') {
+    try {
+      const sRaw = await SecureStore.getItemAsync(DRIVE_LINKS_SECURE_KEY);
+      const sParsed = safeJsonParse<Record<string, SavedDriveLink>>(sRaw, {});
+      if (sParsed && typeof sParsed === 'object') secureLinks = sParsed;
+    } catch {
+      // ignore
+    }
+  }
+  return mergeDriveLinkRegistries(secureLinks, asyncLinks);
+}
+
+export async function saveSavedDriveLinks(links: Record<string, SavedDriveLink>): Promise<void> {
+  const clean = mergeDriveLinkRegistries({}, links);
+  const serialized = JSON.stringify(clean);
+  try {
+    await AsyncStorage.setItem(DRIVE_LINKS_KEY, serialized);
+  } catch {
+    // ignore storage errors
+  }
+  if (Platform.OS !== 'web' && serialized.length < 1900) {
+    try {
+      await SecureStore.setItemAsync(DRIVE_LINKS_SECURE_KEY, serialized, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    } catch {
+      // non-fatal if Keychain limit reached
+    }
+  }
+}
+
+export async function clearSavedDriveLinks(): Promise<void> {
+  await AsyncStorage.removeItem(DRIVE_LINKS_KEY).catch(() => {});
+  if (Platform.OS !== 'web') {
+    await SecureStore.deleteItemAsync(DRIVE_LINKS_SECURE_KEY).catch(() => {});
+  }
+}
+
 export async function loadSyncMeta(): Promise<Partial<SyncState>> {
   try {
     await ensureLegacyWiped();
-    const raw = await AsyncStorage.getItem(SYNC_META_KEY);
-    return safeJsonParse<Partial<SyncState>>(raw, {});
+    const [raw, secureToken, registryLinks] = await Promise.all([
+      AsyncStorage.getItem(SYNC_META_KEY),
+      loadSecureAccessToken(),
+      loadSavedDriveLinks(),
+    ]);
+    const parsed = safeJsonParse<Partial<SyncState>>(raw, {});
+    const mergedLinks = mergeDriveLinkRegistries(parsed.savedDriveLinks, registryLinks);
+    const token = secureToken || parsed.account?.accessToken || '';
+    return {
+      ...parsed,
+      savedDriveLinks: mergedLinks,
+      account: parsed.account
+        ? {
+            ...parsed.account,
+            accessToken: token,
+          }
+        : undefined,
+    };
   } catch {
     return {};
   }
@@ -99,6 +195,13 @@ export async function loadSyncMeta(): Promise<Partial<SyncState>> {
 
 export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
   try {
+    // Store OAuth access token strictly in iOS Keychain / Android Keystore (never plain AsyncStorage!).
+    await saveSecureAccessToken(meta.account?.accessToken);
+
+    if (meta.savedDriveLinks) {
+      await saveSavedDriveLinks(meta.savedDriveLinks);
+    }
+
     const safeMeta: Partial<SyncState> = {
       lastSyncedAt: meta.lastSyncedAt,
       pendingChanges: meta.pendingChanges ?? 0,
@@ -113,11 +216,12 @@ export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
             email: meta.account.email,
             name: meta.account.name,
             picture: meta.account.picture,
-            accessToken: meta.account.accessToken,
+            accessToken: Platform.OS === 'web' ? meta.account.accessToken : '',
             expiresAt: meta.account.expiresAt,
             rootFolderId: meta.account.rootFolderId,
             syncFileId: meta.account.syncFileId,
             driveConnected: meta.account.driveConnected,
+            hasDriveScope: meta.account.hasDriveScope,
           }
         : undefined,
     };
@@ -132,5 +236,6 @@ export async function clearAllLocalData(): Promise<void> {
 }
 
 export async function clearAllSyncMeta(): Promise<void> {
+  await saveSecureAccessToken(undefined);
   await AsyncStorage.multiRemove([SYNC_META_KEY, ...LEGACY_KEYS]);
 }

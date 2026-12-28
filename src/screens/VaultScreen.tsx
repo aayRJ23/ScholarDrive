@@ -533,7 +533,16 @@ export function VaultScreen({
       notes: dNotes.trim(),
       localUri: dUri,
     });
-    const encryptedPayload = await encryptVaultText(secretPayload);
+    let encryptedPayload: string;
+    try {
+      encryptedPayload = await encryptVaultText(secretPayload);
+    } catch (err) {
+      Alert.alert(
+        'Vault Key Unavailable',
+        err instanceof Error ? err.message : 'Could not access device Keychain to encrypt this document.'
+      );
+      return;
+    }
     const digits = dNumber.replace(/\s+/g, '');
     const masked =
       digits.length > 4
@@ -586,7 +595,12 @@ export function VaultScreen({
       return;
     }
     if (!doc.encryptedPayload) return;
-    const raw = await decryptVaultText(doc.encryptedPayload);
+    let raw: string | null = null;
+    try {
+      raw = await decryptVaultText(doc.encryptedPayload);
+    } catch {
+      raw = null;
+    }
     if (!raw) {
       showToast('Could not decrypt — verify device key.');
       return;
@@ -1016,9 +1030,16 @@ export function VaultScreen({
               label="Copy This Device's Recovery Key"
               icon="copy-outline"
               onPress={async () => {
-                const key = await exportVaultRecoveryKey();
-                await Clipboard.setStringAsync(key);
-                showToast('256-bit Vault key copied! Keep it strictly private.');
+                try {
+                  const key = await exportVaultRecoveryKey();
+                  await Clipboard.setStringAsync(key);
+                  showToast('256-bit Vault key copied! Keep it strictly private.');
+                } catch (err) {
+                  Alert.alert(
+                    'Keychain Error',
+                    err instanceof Error ? err.message : 'Could not read Vault recovery key.'
+                  );
+                }
               }}
               style={{ marginBottom: 16 }}
             />
@@ -1036,14 +1057,18 @@ export function VaultScreen({
               icon="key-outline"
               variant="secondary"
               onPress={async () => {
-                const res = await importVaultRecoveryKey(importKeyText);
-                if (res.ok) {
-                  setImportKeyText('');
-                  setRevealed({});
-                  setKeyModalOpen(false);
-                  showToast('Recovery key imported! Drive vault docs will now decrypt.');
-                } else {
-                  Alert.alert('Invalid Key', res.error || 'Could not import key.');
+                try {
+                  const res = await importVaultRecoveryKey(importKeyText);
+                  if (res.ok) {
+                    setImportKeyText('');
+                    setRevealed({});
+                    setKeyModalOpen(false);
+                    showToast('Recovery key imported! Drive vault docs will now decrypt.');
+                  } else {
+                    Alert.alert('Invalid Key', res.error || 'Could not import key.');
+                  }
+                } catch (err) {
+                  Alert.alert('Import Failed', err instanceof Error ? err.message : 'Could not import key.');
                 }
               }}
             />

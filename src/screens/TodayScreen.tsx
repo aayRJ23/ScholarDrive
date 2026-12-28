@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { AnimatedProgressBar, FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
+import { FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SubjectDetailModal } from '../components/SubjectDetailModal';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
@@ -145,11 +145,6 @@ export function TodayScreen({
     );
   }, [data.timerSessions, todayKey]);
 
-  const dailyStudyTargetTotal = useMemo(
-    () => data.subjects.reduce((acc, s) => acc + (s.dailyStudyTargetMins || 0), 0),
-    [data.subjects]
-  );
-
   // Real context-aware AI Mentor insight driven by live timetable, HW, exams & attendance
   const mentorInsight = useMemo(() => buildDailyMentorInsight(data), [data]);
 
@@ -225,46 +220,36 @@ export function TodayScreen({
         </FadeSlideIn>
       ) : null}
 
-      {/* KPI Quick Strip */}
+      {/* KPI Quick Strip — evenly distributed across the full row */}
       <FadeSlideIn delayMs={80}>
         <View style={styles.kpiRow}>
-          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('subjects')}>
-            <Text style={[styles.kpiVal, { color: theme.primary }]} adjustsFontSizeToFit numberOfLines={1}>{todayClasses.length}</Text>
-            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Classes</Text>
-          </Card>
-          <Card theme={theme} style={styles.kpi} onPress={onOpenCapture}>
-            <Text style={[styles.kpiVal, { color: theme.warning }]} adjustsFontSizeToFit numberOfLines={1}>
-              {data.homework.filter((h) => !h.completed).length}
-            </Text>
-            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Pending</Text>
-          </Card>
-          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('focus')}>
-            <Text style={[styles.kpiVal, { color: theme.accent }]} adjustsFontSizeToFit numberOfLines={1}>{todayFocusMins}m</Text>
-            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Focused</Text>
-          </Card>
-          <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('vault')}>
-            <Text style={[styles.kpiVal, { color: theme.success }]} adjustsFontSizeToFit numberOfLines={1}>{data.notes.length}</Text>
-            <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Notes</Text>
-          </Card>
+          <View style={styles.kpiWrap}>
+            <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('subjects')}>
+              <Text style={[styles.kpiVal, { color: theme.primary }]} adjustsFontSizeToFit numberOfLines={1}>{todayClasses.length}</Text>
+              <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Classes</Text>
+            </Card>
+          </View>
+          <View style={styles.kpiWrap}>
+            <Card theme={theme} style={styles.kpi} onPress={onOpenCapture}>
+              <Text style={[styles.kpiVal, { color: theme.warning }]} adjustsFontSizeToFit numberOfLines={1}>
+                {data.homework.filter((h) => !h.completed).length}
+              </Text>
+              <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Pending</Text>
+            </Card>
+          </View>
+          <View style={styles.kpiWrap}>
+            <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('focus')}>
+              <Text style={[styles.kpiVal, { color: theme.accent }]} adjustsFontSizeToFit numberOfLines={1}>{todayFocusMins}m</Text>
+              <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Focused</Text>
+            </Card>
+          </View>
+          <View style={styles.kpiWrap}>
+            <Card theme={theme} style={styles.kpi} onPress={() => setActiveTab('vault')}>
+              <Text style={[styles.kpiVal, { color: theme.success }]} adjustsFontSizeToFit numberOfLines={1}>{data.notes.length}</Text>
+              <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Notes</Text>
+            </Card>
+          </View>
         </View>
-        {dailyStudyTargetTotal > 0 ? (
-          <Card theme={theme} style={{ marginBottom: 8, paddingVertical: 10 }} onPress={() => setActiveTab('focus')}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-              <Text style={{ fontSize: 12, fontWeight: '800', color: theme.text }}>
-                Daily Study Progress (linked to Timer)
-              </Text>
-              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
-                {todayFocusMins} / {dailyStudyTargetTotal} min
-              </Text>
-            </View>
-            <AnimatedProgressBar
-              progress={Math.min(1, todayFocusMins / dailyStudyTargetTotal)}
-              trackColor={theme.surfaceAlt}
-              fillColor={todayFocusMins >= dailyStudyTargetTotal ? theme.success : theme.primary}
-              height={7}
-            />
-          </Card>
-        ) : null}
       </FadeSlideIn>
 
       {todayHoliday ? (
@@ -608,8 +593,9 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   mentorChipTxt: { color: '#E0F2FE', fontSize: 11, fontWeight: '700' },
-  kpiRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
-  kpi: { flex: 1, padding: 10, alignItems: 'center', borderRadius: 13 },
+  kpiRow: { flexDirection: 'row', gap: 8, marginBottom: 10, width: '100%' },
+  kpiWrap: { flex: 1, minWidth: 0 },
+  kpi: { width: '100%', paddingVertical: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
   kpiVal: { fontSize: 18, fontWeight: '900' },
   kpiLbl: { fontSize: 10, fontWeight: '600', marginTop: 2, textAlign: 'center' },
   twoColTablet: { flexDirection: 'row', gap: 16, alignItems: 'flex-start' },

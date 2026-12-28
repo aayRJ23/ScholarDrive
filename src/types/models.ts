@@ -75,6 +75,7 @@ export interface Reminder {
   enabled: boolean;
   completedDates?: string[]; // YYYY-MM-DD for recurring check-offs
   notificationId?: string;
+  notificationIds?: string[]; // Multiple trigger IDs (e.g. Mon-Fri weekday schedules)
   createdAt: string;
   updatedAt: string;
 }
@@ -180,6 +181,7 @@ export interface GoogleAccountInfo {
   rootFolderId?: string;
   syncFileId?: string;
   driveConnected?: boolean; // Separate step: Google Login vs Drive Sync!
+  hasDriveScope?: boolean; // True only when current accessToken actually includes drive.file scope
 }
 
 export type SyncStatus = 'offline' | 'local_only' | 'syncing' | 'synced' | 'error';
@@ -235,6 +237,8 @@ export interface PersistedData {
   schemaVersion: number;
   updatedAt: string;
   settings: AppSettings;
+  settingsUpdatedAt?: Record<string, string>; // Field-level timestamps for conflict-free multi-device merge
+  ownerDriveLink?: SavedDriveLink; // Non-secret Drive link metadata persisted in user's own Drive JSON
   subjects: Subject[];
   attendance: AttendanceRecord[];
   homework: Homework[];

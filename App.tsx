@@ -56,6 +56,7 @@ const IPAD_TABS: typeof PRIMARY_TABS = [
 
 function MainShell() {
   const hydrated = useAppStore((s) => s.hydrated);
+  const isInitialSyncing = useAppStore((s) => s.isInitialSyncing);
   const hydrate = useAppStore((s) => s.hydrate);
   const setOnline = useAppStore((s) => s.setOnline);
   const activeTab = useAppStore((s) => s.activeTab);
@@ -108,13 +109,31 @@ function MainShell() {
       } else if (nextState === 'active' && lastState !== 'active') {
         const st = useAppStore.getState();
         const tokenValid =
-          !st.sync.account?.expiresAt || st.sync.account.expiresAt > Date.now() + 30_000;
+          Boolean(st.sync.account?.accessToken) &&
+          st.sync.account?.hasDriveScope !== false &&
+          (!st.sync.account?.expiresAt || st.sync.account.expiresAt > Date.now() + 30_000);
         if (st.sync.account?.driveConnected && st.sync.isOnline && tokenValid) {
-          st.syncNow('fetch').catch(() => {});
+          st.syncNow('background_fetch').catch(() => {});
         }
       }
       lastState = nextState;
     });
+
+    // Periodic Drive auto-sync (every 60s while app is active, online & linked with valid Drive scope)
+    const canSyncDriveNow = () => {
+      const st = useAppStore.getState();
+      const tokenValid =
+        Boolean(st.sync.account?.accessToken) &&
+        st.sync.account?.hasDriveScope !== false &&
+        (!st.sync.account?.expiresAt || st.sync.account.expiresAt > Date.now() + 30_000);
+      return Boolean(st.sync.account?.driveConnected && st.sync.isOnline && tokenValid);
+    };
+
+    const periodicSyncTimer = setInterval(() => {
+      if (AppState.currentState === 'active' && canSyncDriveNow()) {
+        useAppStore.getState().syncNow('periodic').catch(() => {});
+      }
+    }, 60_000);
 
     // Feature #6: Deep-link Share Receiver (`scholardrive://share?title=...&text=...&url=...`)
     const handleIncomingUrl = (rawUrl: string | null | undefined) => {
@@ -139,6 +158,7 @@ function MainShell() {
     return () => {
       unsubNet();
       subAppState.remove();
+      clearInterval(periodicSyncTimer);
       subLink.remove();
     };
   }, [hydrate, setOnline]);
@@ -210,7 +230,7 @@ function MainShell() {
       <>
         {wrap('today', <TodayScreen theme={theme} onOpenSearch={() => setSearchOpen(true)} onOpenCapture={() => setCaptureOpen(true)} onOpenDrawer={openDrawer} onOpenMentor={openMentor} />)}
         {wrap('subjects', <SubjectsScreen theme={theme} onOpenDrawer={openDrawer} />)}
-        {wrap('calendar', <CalendarScreen theme={theme} onOpenDrawer={openDrawer} />)}
+        {wrap('calendar', <CalendarScreen theme={theme} onOpenDrawer={openDrawer} onOpenMentor={openMentor} />)}
         {wrap('focus', <FocusScreen theme={theme} onOpenDrawer={openDrawer} initialSubTab={focusSubTab} />)}
         {wrap('vault', <VaultScreen theme={theme} onOpenDrawer={openDrawer} initialSection={vaultSubSection} />)}
         {wrap('settings', <SettingsScreen theme={theme} onBack={!isTablet ? () => switchTab(lastPrimaryTab) : undefined} />)}
@@ -383,6 +403,17 @@ function MainShell() {
 
       {/* Branded Animated Splash Loader on Launch */}
       {showSplash ? <AnimatedSplashLoader onFinish={() => setShowSplash(false)} /> : null}
+
+      {/* Smooth Google Drive Auto-Sync Overlay on initial login / app launch fetch */}
+      {!showSplash && isInitialSyncing && sync.authCompleted ? (
+        <View style={styles.driveSyncOverlay}>
+          <View style={[styles.driveSyncCard, { backgroundColor: theme.navy, borderColor: theme.heroBorder }]}>
+            <ActivityIndicator size="large" color={theme.heroAccent} />
+            <Text style={styles.driveSyncTitle}>Syncing your Google Drive...</Text>
+            <Text style={styles.driveSyncSub}>Fetching courses, timetable, notes &amp; tasks</Text>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -402,6 +433,34 @@ const styles = StyleSheet.create({
   layout: { flex: 1 },
   content: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  driveSyncOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(11, 25, 44, 0.58)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    zIndex: 50,
+  },
+  driveSyncCard: {
+    width: '100%',
+    maxWidth: 310,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    elevation: 16,
+  },
+  driveSyncTitle: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '800', textAlign: 'center', marginTop: 4 },
+  driveSyncSub: { color: '#94A3B8', fontSize: 12, fontWeight: '600', textAlign: 'center' },
   dockOuter: {
     position: 'absolute',
     left: 12,

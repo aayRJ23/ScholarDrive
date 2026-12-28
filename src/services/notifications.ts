@@ -39,6 +39,11 @@ export async function cancelNotification(notificationId?: string): Promise<void>
   }
 }
 
+export async function cancelNotifications(notificationIds?: string[], legacyId?: string): Promise<void> {
+  const allIds = Array.from(new Set([...(notificationIds || []), ...(legacyId ? [legacyId] : [])]));
+  await Promise.all(allIds.map((id) => cancelNotification(id)));
+}
+
 export async function cancelAllScheduledNotifications(): Promise<void> {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
@@ -47,13 +52,13 @@ export async function cancelAllScheduledNotifications(): Promise<void> {
   }
 }
 
-export async function scheduleReminderNotification(reminder: Reminder): Promise<string | undefined> {
-  if (!reminder.enabled) return undefined;
+export async function scheduleReminderNotifications(reminder: Reminder): Promise<string[]> {
+  if (!reminder.enabled) return [];
   try {
     const [hourStr, minStr] = reminder.time.split(':');
     const hour = parseInt(hourStr, 10);
     const minute = parseInt(minStr, 10);
-    if (isNaN(hour) || isNaN(minute)) return undefined;
+    if (isNaN(hour) || isNaN(minute)) return [];
 
     const content: Notifications.NotificationContentInput = {
       title: reminder.title,
@@ -63,8 +68,8 @@ export async function scheduleReminderNotification(reminder: Reminder): Promise<
       data: { reminderId: reminder.id },
     };
 
-    if (reminder.repeat === 'daily' || reminder.repeat === 'weekdays') {
-      return await Notifications.scheduleNotificationAsync({
+    if (reminder.repeat === 'daily') {
+      const id = await Notifications.scheduleNotificationAsync({
         content,
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
@@ -72,11 +77,31 @@ export async function scheduleReminderNotification(reminder: Reminder): Promise<
           minute,
         },
       });
+      return [id];
+    }
+
+    if (reminder.repeat === 'weekdays') {
+      // expo-notifications uses 1=Sunday, 2=Monday ... 6=Friday, 7=Saturday
+      const weekdays = [2, 3, 4, 5, 6];
+      const ids: string[] = [];
+      for (const wd of weekdays) {
+        const id = await Notifications.scheduleNotificationAsync({
+          content,
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+            weekday: wd,
+            hour,
+            minute,
+          },
+        });
+        ids.push(id);
+      }
+      return ids;
     }
 
     if (reminder.repeat === 'weekly' && reminder.weekday !== undefined) {
       // expo-notifications uses 1=Sunday ... 7=Saturday
-      return await Notifications.scheduleNotificationAsync({
+      const id = await Notifications.scheduleNotificationAsync({
         content,
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
@@ -85,24 +110,31 @@ export async function scheduleReminderNotification(reminder: Reminder): Promise<
           minute,
         },
       });
+      return [id];
     }
 
     if (reminder.date) {
       const [y, m, d] = reminder.date.split('-').map(Number);
       const fireDate = new Date(y, m - 1, d, hour, minute, 0);
-      if (fireDate.getTime() <= Date.now()) return undefined;
-      return await Notifications.scheduleNotificationAsync({
+      if (fireDate.getTime() <= Date.now()) return [];
+      const id = await Notifications.scheduleNotificationAsync({
         content,
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: fireDate,
         },
       });
+      return [id];
     }
-    return undefined;
+    return [];
   } catch {
-    return undefined;
+    return [];
   }
+}
+
+export async function scheduleReminderNotification(reminder: Reminder): Promise<string | undefined> {
+  const ids = await scheduleReminderNotifications(reminder);
+  return ids[0];
 }
 
 export async function scheduleTimerNotification(

@@ -1,8 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -41,12 +39,19 @@ const EVENT_TYPES: CalendarEventType[] = [
   'other',
 ];
 
-export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
+export function CalendarScreen({
+  theme,
+  onOpenDrawer,
+  onOpenMentor,
+}: {
+  theme: AppTheme;
+  onOpenDrawer?: () => void;
+  onOpenMentor?: (prompt?: string) => void;
+}) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const addCalendarEvent = useAppStore((s) => s.addCalendarEvent);
   const deleteCalendarEvent = useAppStore((s) => s.deleteCalendarEvent);
-  const importAcademicBundle = useAppStore((s) => s.importAcademicBundle);
   const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
   const [refreshing, setRefreshing] = useState(false);
@@ -71,9 +76,6 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
   const [evType, setEvType] = useState<CalendarEventType>('academic');
   const [evDesc, setEvDesc] = useState('');
   const [evLoc, setEvLoc] = useState('');
-
-  const [importOpen, setImportOpen] = useState(false);
-  const [importText, setImportText] = useState('');
 
   const todayKey = toDateKey();
   const cells = useMemo(() => getMonthGrid(year, month), [year, month]);
@@ -139,17 +141,6 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
     showToast('Added to live calendar!');
   };
 
-  const runImport = () => {
-    const res = importAcademicBundle(importText);
-    if (res.ok) {
-      setImportText('');
-      setImportOpen(false);
-      showToast(res.summary);
-    } else {
-      Alert.alert('Import Failed', res.summary);
-    }
-  };
-
   const selectedEvents = eventsOnDate(selectedDate);
   const selectedHw = hwOnDate(selectedDate);
   const selectedClasses = classesOnDate(selectedDate);
@@ -174,7 +165,15 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
           theme={theme}
           title="Calendar"
           subtitle="Classes, exams, holidays & academic events"
-          secondaryAction={{ icon: 'cloud-download-outline', onPress: () => setImportOpen(true), variant: 'surface' }}
+          secondaryAction={
+            onOpenMentor
+              ? {
+                  icon: 'sparkles-outline',
+                  onPress: () => onOpenMentor(),
+                  variant: 'surface',
+                }
+              : undefined
+          }
           action={{
             label: 'Event',
             icon: 'add',
@@ -276,9 +275,18 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
 
             {selectedEvents.length === 0 && selectedHw.length === 0 && selectedClasses.length === 0 ? (
               <Card theme={theme}>
-                <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                  Nothing scheduled on {selectedDate}. Tap "+ Event" to add an exam, holiday, or custom note.
+                <Text style={{ color: theme.textMuted, fontSize: 13, marginBottom: onOpenMentor ? 10 : 0 }}>
+                  Nothing scheduled on {selectedDate}. Tap "+ Event" or ask Gemini AI to add exams, holidays, or deadlines.
                 </Text>
+                {onOpenMentor ? (
+                  <PrimaryButton
+                    theme={theme}
+                    label="Add with Gemini AI"
+                    icon="sparkles"
+                    variant="secondary"
+                    onPress={() => onOpenMentor()}
+                  />
+                ) : null}
               </Card>
             ) : null}
 
@@ -401,46 +409,6 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
             </View>
             <LabeledInput theme={theme} label="Notes / Details" value={evDesc} onChangeText={setEvDesc} multiline placeholder="Any extra context..." />
             <PrimaryButton theme={theme} label="Save Event" icon="calendar" onPress={saveEvent} />
-          </ScrollView>
-          </KeyboardSafe>
-        </SafeAreaView>
-      </Modal>
-
-      {/* Bulk JSON Import Modal */}
-      <Modal visible={importOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setImportOpen(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
-          <KeyboardSafe>
-          <View style={styles.modalHead}>
-            <Text style={[styles.title, { color: theme.text }]}>Bulk Feed Academic JSON</Text>
-            <TouchableOpacity onPress={() => setImportOpen(false)}>
-              <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 15 }}>Close</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView contentContainerStyle={{ padding: 16 }}>
-            <Text style={{ fontSize: 12.5, color: theme.textSecondary, marginBottom: 10, lineHeight: 18 }}>
-              Paste any Academic Calendar, Holiday List, Timetable, or Reminders JSON (see `data/seed_academic.json` in the repo). Everything merges cleanly without deleting your notes!
-            </Text>
-            <PrimaryButton
-              theme={theme}
-              label="Paste from Clipboard"
-              icon="clipboard-outline"
-              variant="secondary"
-              style={{ marginBottom: 10 }}
-              onPress={async () => {
-                const txt = await Clipboard.getStringAsync();
-                if (txt) setImportText(txt);
-                else showToast('Clipboard is empty.');
-              }}
-            />
-            <LabeledInput
-              theme={theme}
-              label="JSON Payload"
-              value={importText}
-              onChangeText={setImportText}
-              multiline
-              placeholder='{"calendarEvents":[{"title":"Republic Day","date":"2027-01-26","type":"holiday"}]}'
-            />
-            <PrimaryButton theme={theme} label="Import into Live Calendar" icon="cloud-download" onPress={runImport} />
           </ScrollView>
           </KeyboardSafe>
         </SafeAreaView>

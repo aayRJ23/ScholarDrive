@@ -10,17 +10,27 @@ import {
 } from '../services/googleDrive';
 import {
   cancelAllScheduledNotifications,
-  cancelNotification,
-  scheduleReminderNotification,
+  cancelNotifications,
+  scheduleReminderNotifications,
 } from '../services/notifications';
 import {
   clearAllLocalData,
   clearAllSyncMeta,
+  clearSavedDriveLinks,
   loadPersistedData,
+  loadSavedDriveLinks,
   loadSyncMeta,
   savePersistedData,
+  saveSavedDriveLinks,
   saveSyncMeta,
 } from '../services/storage';
+import {
+  getDriveLinkForEmail,
+  mergeDriveLinkRegistries,
+  normalizeAccountEmail,
+  removeDriveLinkForEmail,
+  upsertDriveLinkForEmail,
+} from '../utils/driveLinks';
 import {
   AppSettings,
   AttendanceRecord,
@@ -70,6 +80,7 @@ function hasUserContent(d: PersistedData): boolean {
 
 interface AppStore {
   hydrated: boolean;
+  isInitialSyncing: boolean;
   activeTab: TabKey;
   vaultUnlocked: boolean;
   toastMessage: string | null;
@@ -190,8 +201,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     });
     saveSyncMeta({ ...get().sync, pendingChanges: nextPending }).catch(() => {});
 
-    // Fast real-time debounced auto-sync (600ms) when online + connected to Google Drive
-    if (isConnected && isOnline) {
+    // Fast real-time debounced auto-sync (600ms) when online + connected with Drive scope
+    const hasScope = get().sync.account?.hasDriveScope !== false;
+    if (isConnected && hasScope && isOnline) {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
         get().syncNow('auto').catch(() => {});
@@ -201,6 +213,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   return {
     hydrated: false,
+    isInitialSyncing: false,
     activeTab: 'today',
     vaultUnlocked: false,
     toastMessage: null,
@@ -224,8 +237,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         loadSyncMeta(),
       ]);
       const hasDrive = Boolean(syncMeta.account?.driveConnected);
+      const hasDriveScope = syncMeta.account?.hasDriveScope !== false;
       const tokenExpired =
-        hasDrive && Boolean(syncMeta.account?.expiresAt && syncMeta.account.expiresAt <= Date.now() + 30_000);
+        hasDrive &&
+        (!syncMeta.account?.accessToken ||
+          Boolean(syncMeta.account?.expiresAt && syncMeta.account.expiresAt <= Date.now() + 30_000));
       set((s) => ({
         hydrated: true,
         data,
@@ -237,26 +253,32 @@ export const useAppStore = create<AppStore>((set, get) => {
           redirectUriOverride:
             syncMeta.redirectUriOverride || 'https://auth.expo.io/@aayushraj23/scholardrive',
           pendingChanges: syncMeta.pendingChanges ?? 0,
-          lastError: tokenExpired
-            ? 'Google session expired — reconnect Drive to fetch latest data.'
-            : syncMeta.lastError,
+          lastError:
+            hasDrive && (!hasDriveScope || tokenExpired)
+              ? 'Google session expired — tap Resume Drive Sync to fetch latest data.'
+              : syncMeta.lastError,
           status: !s.sync.isOnline
             ? 'offline'
             : hasDrive
-              ? tokenExpired
+              ? !hasDriveScope || tokenExpired
                 ? 'error'
                 : 'syncing'
               : 'local_only',
         },
       }));
-      // Drive-first fetching: immediately pull fresh data from Google Drive when linked & online!
-      if (hasDrive && get().sync.isOnline && !tokenExpired) {
+      // Drive-first fetching: immediately pull fresh data from Google Drive when linked, online & scoped!
+      if (hasDrive && hasDriveScope && get().sync.isOnline && !tokenExpired) {
         get().syncNow('fetch').catch(() => {});
       }
     },
 
     setOnline: (isOnline) => {
       const prev = get().sync.isOnline;
+      const acct = get().sync.account;
+      const tokenValid =
+        Boolean(acct?.accessToken) &&
+        acct?.hasDriveScope !== false &&
+        (!acct?.expiresAt || acct.expiresAt > Date.now() + 30_000);
       set((s) => ({
         sync: {
           ...s.sync,
@@ -264,15 +286,17 @@ export const useAppStore = create<AppStore>((set, get) => {
           status: !isOnline
             ? 'offline'
             : s.sync.account?.driveConnected
-              ? s.sync.pendingChanges > 0
-                ? 'syncing'
-                : 'synced'
+              ? !tokenValid
+                ? 'error'
+                : s.sync.pendingChanges > 0
+                  ? 'syncing'
+                  : 'synced'
               : 'local_only',
         },
       }));
-      // Automatically flush queued offline changes once internet returns!
-      if (!prev && isOnline && get().sync.account?.driveConnected && get().sync.pendingChanges > 0) {
-        get().syncNow('reconnect').catch(() => {});
+      // On reconnect, flush local edits AND pull remote updates from other devices even if pendingChanges === 0!
+      if (!prev && isOnline && acct?.driveConnected && tokenValid) {
+        get().syncNow(get().sync.pendingChanges > 0 ? 'reconnect' : 'fetch').catch(() => {});
       }
     },
 
@@ -303,24 +327,35 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     signInWithGoogleAccount: async (account) => {
-      const emailKey = account.email.trim().toLowerCase();
-      const savedLinks = get().sync.savedDriveLinks || {};
-      const remembered = savedLinks[emailKey];
+      // Load persisted per-email Drive link registry so switching A -> B -> A always remembers A
+      // while keeping B 100% blank!
+      const persistedLinks = await loadSavedDriveLinks();
+      const allLinks = mergeDriveLinkRegistries(persistedLinks, get().sync.savedDriveLinks);
+      const remembered = getDriveLinkForEmail(allLinks, account.email);
       const hasRememberedDrive = Boolean(remembered) || Boolean(account.driveConnected);
+      const hasDriveScope = Boolean(account.hasDriveScope);
 
       set((s) => ({
         sync: {
           ...s.sync,
           authCompleted: true,
+          savedDriveLinks: allLinks,
           lastSyncedAt: remembered?.lastSyncedAt || s.sync.lastSyncedAt,
           account: {
             ...account,
             rootFolderId: remembered?.rootFolderId || account.rootFolderId,
             syncFileId: remembered?.syncFileId || account.syncFileId,
             driveConnected: hasRememberedDrive,
+            hasDriveScope,
           },
           lastError: undefined,
-          status: !s.sync.isOnline ? 'offline' : hasRememberedDrive ? 'synced' : 'local_only',
+          status: !s.sync.isOnline
+            ? 'offline'
+            : hasRememberedDrive
+              ? hasDriveScope
+                ? 'syncing'
+                : 'synced'
+              : 'local_only',
         },
       }));
       // Auto-fill display name from Google profile if still default
@@ -328,28 +363,42 @@ export const useAppStore = create<AppStore>((set, get) => {
         get().updateSettings({ userName: account.name.split(' ')[0] });
       }
       await saveSyncMeta(get().sync);
-      // Note: Do not hit Drive with a login-only token immediately; Drive stays marked
-      // permanently linked (`DRIVE ✓`) for this email, and tapping Sync Now refreshes cleanly if needed!
+      if (hasRememberedDrive && hasDriveScope && get().sync.isOnline) {
+        get().syncNow('fetch').catch(() => {});
+      }
     },
 
     connectGoogleAccount: async (account, userDriveClientId) => {
-      const emailKey = account.email.trim().toLowerCase();
+      const emailKey = normalizeAccountEmail(account.email);
       const cid = (userDriveClientId || '').trim();
-      const connectedAccount: GoogleAccountInfo = { ...account, driveConnected: true };
+      const connectedAccount: GoogleAccountInfo = {
+        ...account,
+        driveConnected: true,
+        hasDriveScope: true,
+      };
+      const persistedLinks = await loadSavedDriveLinks();
+      const updatedLinks = upsertDriveLinkForEmail(
+        mergeDriveLinkRegistries(persistedLinks, get().sync.savedDriveLinks),
+        emailKey,
+        {
+          clientId: cid,
+          rootFolderId: account.rootFolderId,
+          syncFileId: account.syncFileId,
+          lastSyncedAt: get().sync.lastSyncedAt,
+        }
+      );
+
+      // Persist non-secret ownerDriveLink inside this user's own Drive JSON as well.
+      const savedLinkForOwner = updatedLinks[emailKey];
       set((s) => ({
+        data: savedLinkForOwner
+          ? { ...s.data, ownerDriveLink: savedLinkForOwner }
+          : s.data,
         sync: {
           ...s.sync,
           authCompleted: true,
           account: connectedAccount,
-          savedDriveLinks: {
-            ...(s.sync.savedDriveLinks || {}),
-            [emailKey]: {
-              clientId: cid,
-              rootFolderId: account.rootFolderId,
-              syncFileId: account.syncFileId,
-              lastSyncedAt: s.sync.lastSyncedAt,
-            },
-          },
+          savedDriveLinks: updatedLinks,
           status: s.sync.isOnline ? 'syncing' : 'offline',
           lastError: undefined,
         },
@@ -357,6 +406,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (get().data.settings.userName === 'Scholar' && account.name) {
         get().updateSettings({ userName: account.name.split(' ')[0] });
       }
+      await saveSavedDriveLinks(updatedLinks);
       await saveSyncMeta(get().sync);
       if (get().sync.isOnline) {
         await get().syncNow('connect');
@@ -364,13 +414,20 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     switchGoogleAccount: async () => {
-      // Logout ALWAYS wipes all local cache, cached users, tokens & Drive links cleanly!
+      // Logout wipes ALL active user data, cached account & OAuth access token for strict privacy,
+      // while KEEPING the per-email Drive link registry so returning to Account A stays linked
+      // and switching to Account B shows completely blank!
       if (syncTimer) {
         clearTimeout(syncTimer);
         syncTimer = null;
       }
+      const preservedLinks = mergeDriveLinkRegistries(
+        await loadSavedDriveLinks(),
+        get().sync.savedDriveLinks
+      );
       await cancelAllScheduledNotifications();
       await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
+      await saveSavedDriveLinks(preservedLinks);
       const fresh = buildDefaultData();
       set((s) => ({
         data: fresh,
@@ -383,7 +440,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           authCompleted: false,
           account: undefined,
           googleClientIdWeb: undefined,
-          savedDriveLinks: {},
+          savedDriveLinks: preservedLinks,
           lastSyncedAt: undefined,
           lastError: undefined,
           redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
@@ -397,24 +454,32 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     disconnectGoogleAccount: async () => {
-      const currentEmail = get().sync.account?.email?.trim().toLowerCase();
-      set((s) => {
-        const nextLinks = { ...(s.sync.savedDriveLinks || {}) };
-        if (currentEmail) delete nextLinks[currentEmail];
-        return {
-          sync: {
-            ...s.sync,
-            savedDriveLinks: nextLinks,
-            account: s.sync.account
-              ? { ...s.sync.account, driveConnected: false, syncFileId: undefined, rootFolderId: undefined }
-              : undefined,
-            status: s.sync.isOnline ? 'local_only' : 'offline',
-            lastError: undefined,
-          },
-        };
-      });
+      const currentEmail = get().sync.account?.email;
+      const nextLinks = removeDriveLinkForEmail(
+        mergeDriveLinkRegistries(await loadSavedDriveLinks(), get().sync.savedDriveLinks),
+        currentEmail
+      );
+      await saveSavedDriveLinks(nextLinks);
+      set((s) => ({
+        data: s.data.ownerDriveLink ? { ...s.data, ownerDriveLink: undefined } : s.data,
+        sync: {
+          ...s.sync,
+          savedDriveLinks: nextLinks,
+          account: s.sync.account
+            ? {
+                ...s.sync.account,
+                driveConnected: false,
+                hasDriveScope: false,
+                syncFileId: undefined,
+                rootFolderId: undefined,
+              }
+            : undefined,
+          status: s.sync.isOnline ? 'local_only' : 'offline',
+          lastError: undefined,
+        },
+      }));
       await saveSyncMeta(get().sync);
-      get().showToast('Google Drive unlinked.');
+      get().showToast('Google Drive unlinked for this account.');
     },
 
     wipeDriveAndDisconnect: async () => {
@@ -432,8 +497,13 @@ export const useAppStore = create<AppStore>((set, get) => {
           clearTimeout(syncTimer);
           syncTimer = null;
         }
+        const nextLinks = removeDriveLinkForEmail(
+          mergeDriveLinkRegistries(await loadSavedDriveLinks(), get().sync.savedDriveLinks),
+          sync.account.email
+        );
         await cancelAllScheduledNotifications();
         await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
+        await saveSavedDriveLinks(nextLinks);
         const fresh = buildDefaultData();
         set((s) => ({
           data: fresh,
@@ -446,7 +516,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             authCompleted: false,
             account: undefined,
             googleClientIdWeb: undefined,
-            savedDriveLinks: {},
+            savedDriveLinks: nextLinks,
             lastSyncedAt: undefined,
             lastError: undefined,
             redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
@@ -479,6 +549,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         set((s) => ({ sync: { ...s.sync, status: 'local_only' } }));
         return { ok: false, message: 'Tap "Connect Google Drive" to fetch & sync.' };
       }
+      if (initialSync.account.hasDriveScope === false || !initialSync.account.accessToken) {
+        set((s) => ({ sync: { ...s.sync, status: 'error', lastError: 'Tap "Resume Drive Sync" to refresh Drive access.' } }));
+        return { ok: false, message: 'Tap "Resume Drive Sync" once to refresh Drive access.' };
+      }
 
       // Mutex: serialize concurrent syncs so rapid edits/deletes NEVER race or create duplicate files!
       if (syncInFlight) {
@@ -487,7 +561,15 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       syncInFlight = true;
-      set((s) => ({ sync: { ...s.sync, status: 'syncing', lastError: undefined } }));
+      // Show the blocking loader ONLY on first connect or when local cache is empty.
+      // When switching back from another app or launching with cached data, show cache
+      // instantly and sync silently in the background!
+      const showBlockingLoader =
+        reason === 'connect' || (reason === 'fetch' && !hasUserContent(get().data));
+      set((s) => ({
+        isInitialSyncing: showBlockingLoader ? true : s.isInitialSyncing,
+        sync: { ...s.sync, status: 'syncing', lastError: undefined },
+      }));
       try {
         // 1. ALWAYS fetch latest data from Google Drive first!
         const remoteRes = await downloadSyncDataFromDrive(initialSync.account);
@@ -512,7 +594,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           note = ' (Recovered corrupt file)';
         } else if (remoteRes.data) {
           if (
-            (reason === 'fetch' || reason === 'connect' || reason === 'manual') &&
+            (reason === 'fetch' ||
+              reason === 'background_fetch' ||
+              reason === 'connect' ||
+              reason === 'manual' ||
+              reason === 'periodic') &&
             !localHasPending &&
             !localHasDeletes
           ) {
@@ -562,8 +648,20 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
 
         const nowIso = new Date().toISOString();
-        const emailKey = initialSync.account.email.trim().toLowerCase();
+        const emailKey = normalizeAccountEmail(initialSync.account.email);
         const prevLinks = get().sync.savedDriveLinks || {};
+        // Merge non-secret Drive link metadata from local registry + cloud db_sync.json so reinstalling preserves it.
+        const resolvedClientId =
+          prevLinks[emailKey]?.clientId ||
+          finalData.ownerDriveLink?.clientId ||
+          get().sync.googleClientIdWeb ||
+          '';
+        const nextSavedLinks = upsertDriveLinkForEmail(prevLinks, emailKey, {
+          clientId: resolvedClientId,
+          rootFolderId,
+          syncFileId,
+          lastSyncedAt: nowIso,
+        });
         // Preserve any brand-new local edits made during the upload itself!
         const wroteNewerLocally = get().data.updatedAt !== freshLocal.updatedAt;
         const remainingPending = wroteNewerLocally ? get().sync.pendingChanges : 0;
@@ -574,22 +672,25 @@ export const useAppStore = create<AppStore>((set, get) => {
           lastSyncedAt: nowIso,
           lastError: undefined,
           pendingChanges: remainingPending,
-          savedDriveLinks: {
-            ...prevLinks,
-            [emailKey]: {
-              clientId: prevLinks[emailKey]?.clientId || get().sync.googleClientIdWeb || '',
-              rootFolderId,
-              syncFileId,
-              lastSyncedAt: nowIso,
-            },
-          },
+          savedDriveLinks: nextSavedLinks,
           account: {
             ...initialSync.account,
             rootFolderId,
             syncFileId,
+            hasDriveScope: true,
           },
         };
-        set({ data: wroteNewerLocally ? get().data : finalData, sync: updatedSync });
+        const dataWithOwnerLink: PersistedData = resolvedClientId
+          ? { ...(wroteNewerLocally ? get().data : finalData), ownerDriveLink: nextSavedLinks[emailKey] }
+          : wroteNewerLocally
+            ? get().data
+            : finalData;
+        set({
+          data: dataWithOwnerLink,
+          isInitialSyncing: false,
+          sync: updatedSync,
+        });
+        await saveSavedDriveLinks(nextSavedLinks);
         await saveSyncMeta(updatedSync);
 
         const baseMsg = shouldUpload
@@ -605,11 +706,15 @@ export const useAppStore = create<AppStore>((set, get) => {
             ? 'Google session expired — reconnect in Settings to fetch Drive.'
             : msg;
         set((s) => ({
+          isInitialSyncing: false,
           sync: { ...s.sync, status: 'error', lastError: friendly },
         }));
         return { ok: false, message: friendly };
       } finally {
         syncInFlight = false;
+        if (get().isInitialSyncing) {
+          set({ isInitialSyncing: false });
+        }
         if (queuedSyncReason) {
           const nextReason = queuedSyncReason;
           queuedSyncReason = null;
@@ -647,10 +752,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     updateSettings: (patch) =>
-      commit((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, ...patch },
-      })),
+      commit((prev) => {
+        const now = new Date().toISOString();
+        const nextUpdatedAt: Record<string, string> = { ...(prev.settingsUpdatedAt || {}) };
+        for (const key of Object.keys(patch)) {
+          nextUpdatedAt[key] = now;
+        }
+        return {
+          ...prev,
+          settings: { ...prev.settings, ...patch },
+          settingsUpdatedAt: nextUpdatedAt,
+        };
+      }),
 
     // Subjects
     addSubject: (s) =>
@@ -782,16 +895,21 @@ export const useAppStore = create<AppStore>((set, get) => {
     addReminder: async (r) => {
       const now = new Date().toISOString();
       const item: Reminder = { ...r, id: createId('rem'), createdAt: now, updatedAt: now };
-      const nid = await scheduleReminderNotification(item);
-      if (nid) item.notificationId = nid;
+      const nids = await scheduleReminderNotifications(item);
+      if (nids.length > 0) {
+        item.notificationIds = nids;
+        item.notificationId = nids[0];
+      }
       commit((prev) => ({ ...prev, reminders: [item, ...prev.reminders] }));
     },
     updateReminder: async (id, patch) => {
       const existing = get().data.reminders.find((r) => r.id === id);
       if (!existing) return;
-      await cancelNotification(existing.notificationId);
+      await cancelNotifications(existing.notificationIds, existing.notificationId);
       const updated: Reminder = { ...existing, ...patch, updatedAt: new Date().toISOString() };
-      updated.notificationId = updated.enabled ? await scheduleReminderNotification(updated) : undefined;
+      const nids = updated.enabled ? await scheduleReminderNotifications(updated) : [];
+      updated.notificationIds = nids.length > 0 ? nids : undefined;
+      updated.notificationId = nids[0];
       commit((prev) => ({
         ...prev,
         reminders: prev.reminders.map((r) => (r.id === id ? updated : r)),
@@ -815,7 +933,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       })),
     deleteReminder: async (id) => {
       const existing = get().data.reminders.find((r) => r.id === id);
-      if (existing) await cancelNotification(existing.notificationId);
+      if (existing) await cancelNotifications(existing.notificationIds, existing.notificationId);
       commit((prev) => ({
         ...prev,
         reminders: prev.reminders.filter((r) => r.id !== id),
@@ -1029,7 +1147,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         syncTimer = null;
       }
       await cancelAllScheduledNotifications();
-      await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
+      await Promise.all([clearAllLocalData(), clearAllSyncMeta(), clearSavedDriveLinks()]);
       const fresh = buildDefaultData();
       set((s) => ({
         data: fresh,

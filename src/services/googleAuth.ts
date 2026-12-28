@@ -13,6 +13,14 @@ export interface GoogleOAuthResult {
   error?: string;
 }
 
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function parseParamsFromUrl(url: string): Record<string, string> {
   const params: Record<string, string> = {};
   const parts = url.split(/[?#]/).slice(1);
@@ -22,8 +30,8 @@ function parseParamsFromUrl(url: string): Record<string, string> {
       if (!pair) continue;
       const eq = pair.indexOf('=');
       if (eq === -1) continue;
-      const k = decodeURIComponent(pair.slice(0, eq));
-      const v = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '));
+      const k = safeDecode(pair.slice(0, eq));
+      const v = safeDecode(pair.slice(eq + 1).replace(/\+/g, ' '));
       params[k] = v;
     }
   }

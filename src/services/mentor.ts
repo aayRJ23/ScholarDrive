@@ -10,9 +10,11 @@ import {
   toDateKey,
 } from '../utils/date';
 
+import { ExecutedMentorAction, executeMentorToolCalls, MentorToolCall } from './mentorExecutor';
+
 export interface MentorAction {
   label: string;
-  target: 'focus' | 'subjects' | 'calendar' | 'vault' | 'settings' | 'capture';
+  target: 'today' | 'focus' | 'subjects' | 'calendar' | 'vault' | 'settings' | 'capture';
 }
 
 export interface MentorInsight {
@@ -27,18 +29,200 @@ export interface MentorMessage {
   id: string;
   role: 'user' | 'mentor';
   text: string;
-  source: 'offline' | 'gemini';
+  source: 'offline' | 'gemini' | 'error';
   action?: MentorAction;
+  executedActions?: ExecutedMentorAction[];
   createdAt: string;
 }
 
 export const MENTOR_QUICK_PROMPTS = [
   'Build my study plan for today',
   'Which classes can I safely skip?',
+  'Add a reminder for TA biometric 9:15am weekdays',
   'Check upcoming exams & deadlines',
   'Summarize my pending homework',
-  'Give me my weekly progress report',
-  'I feel stuck — help me start fast',
+  'Sync my Google Drive now',
+];
+
+const MENTOR_TOOL_DECLARATIONS = [
+  {
+    name: 'add_homework',
+    description: 'Create a new homework, assignment, project, reading, or task item in ScholarDrive.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Short task title.' },
+        subjectQuery: { type: 'STRING', description: 'Optional subject code or name.' },
+        dueDate: { type: 'STRING', description: 'Due date in YYYY-MM-DD format.' },
+        dueTime: { type: 'STRING', description: 'Optional due time in HH:MM 24h format.' },
+        priority: { type: 'STRING', enum: ['low', 'medium', 'high', 'urgent'] },
+        category: { type: 'STRING', enum: ['homework', 'assignment', 'project', 'reading', 'exam_prep', 'general'] },
+        description: { type: 'STRING' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'complete_homework',
+    description: 'Mark an existing homework or task as completed.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING', description: 'Task ID or title substring.' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'delete_homework',
+    description: 'Delete a homework/task item.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'mark_attendance',
+    description: 'Log attendance (present, absent, or cancelled) for a subject.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        subjectQuery: { type: 'STRING', description: 'Subject code or name.' },
+        status: { type: 'STRING', enum: ['present', 'absent', 'cancelled'] },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD; defaults to today.' },
+        note: { type: 'STRING', description: 'Optional note about what was taught.' },
+        isExtra: { type: 'BOOLEAN', description: 'True if extra/makeup class.' },
+      },
+      required: ['subjectQuery', 'status'],
+    },
+  },
+  {
+    name: 'add_subject',
+    description: 'Add a new course/subject profile.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        code: { type: 'STRING', description: 'Short code like CS501 or ML.' },
+        name: { type: 'STRING' },
+        instructor: { type: 'STRING' },
+        credits: { type: 'NUMBER' },
+        targetAttendance: { type: 'NUMBER' },
+        dailyStudyTargetMins: { type: 'NUMBER' },
+        room: { type: 'STRING' },
+      },
+      required: ['code', 'name'],
+    },
+  },
+  {
+    name: 'add_reminder',
+    description: 'Schedule a notification reminder (one-time, daily, weekdays Mon-Fri, or weekly).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        time: { type: 'STRING', description: 'HH:MM in 24-hour format.' },
+        repeat: { type: 'STRING', enum: ['none', 'daily', 'weekdays', 'weekly'] },
+        date: { type: 'STRING', description: 'YYYY-MM-DD when repeat is none.' },
+        weekday: { type: 'NUMBER', description: '0=Sun..6=Sat when repeat is weekly.' },
+        category: { type: 'STRING', enum: ['exam', 'homework', 'biometric', 'ta_duty', 'routine', 'revision', 'urgent', 'custom'] },
+        note: { type: 'STRING' },
+      },
+      required: ['title', 'time'],
+    },
+  },
+  {
+    name: 'toggle_reminder',
+    description: 'Enable or pause an existing reminder.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        idOrTitle: { type: 'STRING' },
+        enabled: { type: 'BOOLEAN' },
+      },
+      required: ['idOrTitle', 'enabled'],
+    },
+  },
+  {
+    name: 'delete_reminder',
+    description: 'Delete a reminder.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'add_calendar_event',
+    description: 'Add an exam, quiz, holiday, deadline, TA duty, or academic event to the calendar.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        date: { type: 'STRING', description: 'YYYY-MM-DD.' },
+        endDate: { type: 'STRING' },
+        startTime: { type: 'STRING', description: 'HH:MM 24h.' },
+        endTime: { type: 'STRING', description: 'HH:MM 24h.' },
+        type: { type: 'STRING', enum: ['academic', 'holiday', 'exam', 'quiz', 'deadline', 'ta_duty', 'personal', 'other'] },
+        subjectQuery: { type: 'STRING' },
+        location: { type: 'STRING' },
+        description: { type: 'STRING' },
+      },
+      required: ['title', 'date', 'type'],
+    },
+  },
+  {
+    name: 'delete_calendar_event',
+    description: 'Delete a calendar event.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { idOrTitle: { type: 'STRING' } },
+      required: ['idOrTitle'],
+    },
+  },
+  {
+    name: 'add_note',
+    description: 'Create a quick study note.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        content: { type: 'STRING' },
+        subjectQuery: { type: 'STRING' },
+        tags: { type: 'ARRAY', items: { type: 'STRING' } },
+        pinned: { type: 'BOOLEAN' },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'set_theme',
+    description: 'Change the ScholarDrive app theme.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        theme: {
+          type: 'STRING',
+          enum: ['system', 'light', 'dark', 'skyscanner', 'netflix', 'vande_bharat', 'vande_bharat_light', 'emerald', 'royal'],
+        },
+      },
+      required: ['theme'],
+    },
+  },
+  {
+    name: 'sync_drive',
+    description: 'Immediately sync ScholarDrive data with Google Drive.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'navigate',
+    description: 'Open a specific tab or quick capture screen inside ScholarDrive.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        target: { type: 'STRING', enum: ['today', 'subjects', 'calendar', 'focus', 'vault', 'settings', 'capture'] },
+      },
+      required: ['target'],
+    },
+  },
 ];
 
 export function buildDailyMentorInsight(data: PersistedData): MentorInsight {
@@ -304,96 +488,245 @@ export function answerWithOfflineMentor(data: PersistedData, question: string): 
 }
 
 /**
- * Optional BYOK Gemini API call grounded strictly with the user's live ScholarDrive context.
- * Falls back cleanly to the offline reasoning engine if no API key or offline.
+ * Direct Gemini Cloud AI Mentor Agent with REAL function calling (read + execute actions inside ScholarDrive!).
+ * Never leaks Vault documents, secrets, or tokens to the cloud.
+ * Reports Gemini errors transparently when online with a key; falls back to offline reasoning ONLY when offline or unconfigured.
  */
 export async function askMentor({
   data,
   question,
+  history = [],
   isOnline,
   geminiApiKey,
+  driveConnected = false,
+  lastSyncedAt,
 }: {
   data: PersistedData;
   question: string;
+  history?: MentorMessage[];
   isOnline: boolean;
   geminiApiKey?: string;
-}): Promise<{ text: string; source: 'offline' | 'gemini'; action?: MentorAction }> {
+  driveConnected?: boolean;
+  lastSyncedAt?: string;
+}): Promise<{
+  text: string;
+  source: 'offline' | 'gemini' | 'error';
+  action?: MentorAction;
+  executedActions?: ExecutedMentorAction[];
+}> {
   const key = (geminiApiKey || '').trim();
   if (!key || !isOnline) {
     const res = answerWithOfflineMentor(data, question);
     return { ...res, source: 'offline' };
   }
 
-  try {
-    const todayKey = toDateKey();
-    const compactContext = {
-      today: todayKey,
-      day: DAY_FULL[getDayOfWeek(todayKey)],
-      subjects: data.subjects.map((s) => ({
-        code: s.code,
-        name: s.name,
-        targetAtt: s.targetAttendance,
-        dailyTargetMins: s.dailyStudyTargetMins,
-        stats: computeAttendanceStats(data.attendance, s.id, s.targetAttendance),
+  const todayKey = toDateKey();
+  const curMin = nowMinutes();
+  const hh = String(Math.floor(curMin / 60)).padStart(2, '0');
+  const mm = String(curMin % 60).padStart(2, '0');
+
+  // Strict privacy boundary: NEVER send vaultDocs, encryptedPayload, docNumberMasked, tokens, or API keys.
+  const safeContext = {
+    today: todayKey,
+    day: DAY_FULL[getDayOfWeek(todayKey)],
+    currentTime24h: `${hh}:${mm}`,
+    user: {
+      name: data.settings.userName,
+      institution: data.settings.institutionLabel,
+      theme: data.settings.theme,
+      defaultFocusMins: data.settings.defaultFocusMins,
+      defaultTargetAttendance: data.settings.defaultTargetAttendance,
+    },
+    driveSync: {
+      connected: driveConnected,
+      lastSyncedAt: lastSyncedAt || null,
+    },
+    subjects: data.subjects.map((s) => ({
+      id: s.id,
+      code: s.code,
+      name: s.name,
+      credits: s.credits,
+      instructor: s.instructor,
+      targetAttendance: s.targetAttendance,
+      dailyStudyTargetMins: s.dailyStudyTargetMins,
+      schedule: s.schedule,
+      stats: computeAttendanceStats(data.attendance, s.id, s.targetAttendance),
+    })),
+    homework: data.homework
+      .slice(0, 30)
+      .map((h) => ({
+        id: h.id,
+        title: h.title,
+        dueDate: h.dueDate,
+        dueTime: h.dueTime,
+        priority: h.priority,
+        category: h.category,
+        subjectId: h.subjectId,
+        completed: h.completed,
       })),
-      pendingHomework: data.homework
-        .filter((h) => !h.completed)
-        .slice(0, 12)
-        .map((h) => ({ title: h.title, dueDate: h.dueDate, priority: h.priority })),
-      upcomingEvents: data.calendarEvents
-        .filter((e) => e.date >= todayKey)
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .slice(0, 10)
-        .map((e) => ({ title: e.title, date: e.date, type: e.type })),
-      recentFocusMins: Math.round(
-        data.timerSessions
-          .filter((t) => t.mode !== 'break')
-          .slice(0, 20)
-          .reduce((a, b) => a + b.durationSec, 0) / 60
-      ),
-    };
+    reminders: data.reminders.slice(0, 25).map((r) => ({
+      id: r.id,
+      title: r.title,
+      time: r.time,
+      repeat: r.repeat,
+      date: r.date,
+      category: r.category,
+      enabled: r.enabled,
+    })),
+    calendarEvents: data.calendarEvents
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 30)
+      .map((e) => ({
+        id: e.id,
+        title: e.title,
+        date: e.date,
+        endDate: e.endDate,
+        startTime: e.startTime,
+        type: e.type,
+        location: e.location,
+      })),
+    notes: data.notes.slice(0, 15).map((n) => ({
+      id: n.id,
+      title: n.title,
+      tags: n.tags,
+      pinned: n.pinned,
+      snippet: n.content.slice(0, 140),
+    })),
+    counts: {
+      voiceMemos: data.voiceMemos.length,
+      vaultDocsEncrypted: data.vaultDocs.length,
+    },
+    recentFocusMins: Math.round(
+      data.timerSessions
+        .filter((t) => t.mode !== 'break' && new Date(t.completedAt).getTime() >= Date.now() - 7 * 86400000)
+        .reduce((a, b) => a + b.durationSec, 0) / 60
+    ),
+  };
 
-    const prompt =
-      `You are ScholarDrive's concise, practical, encouraging AI Academic Mentor inside a mobile app. ` +
-      `Answer in clear, crisp English/Hinglish matching the user's language (short bullets, max 160 words). ` +
-      `Ground every number strictly in this live user data:\n${JSON.stringify(compactContext)}\n\n` +
-      `User question: ${question}`;
+  const systemInstruction =
+    `You are ScholarDrive's live AI Academic Mentor Agent inside an iOS/Android app. ` +
+    `Reply clearly and concisely in the user's language (English or Hinglish matching how they ask, short bullets, <= 140 words). ` +
+    `Formatting rule: use clean plain text and "• " bullets only. Do NOT output markdown headings (###) or heavy **bold** / *asterisk* formatting. ` +
+    `Ground every number, attendance %, safe skip (canSkip), mustAttend, date, and task strictly in the live JSON context below. ` +
+    `When the user asks you to DO something (add/complete/delete homework, mark attendance, add subject, set/pause/delete reminder, add/delete calendar event, save note, change theme, sync Drive, or open a screen), CALL the matching tool(s) immediately! ` +
+    `Resolve relative dates like "today", "tomorrow", "friday" into YYYY-MM-DD using today=${todayKey} (${DAY_FULL[getDayOfWeek(todayKey)]}). ` +
+    `Never ask for or invent sensitive Vault/Aadhaar/PAN data (you do not have access to encrypted Vault contents). ` +
+    `\n\nLIVE_SCHOLARDRIVE_CONTEXT:\n${JSON.stringify(safeContext)}`;
 
-    const configuredModel = (process.env.EXPO_PUBLIC_GEMINI_MODEL || '').trim();
-    const modelsToTry = Array.from(
-      new Set([configuredModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean))
-    );
+  const recentHistory = history
+    .filter((m) => m.id !== 'welcome' && (m.role === 'user' || m.role === 'mentor'))
+    .slice(-8)
+    .map((m) => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }],
+    }));
 
-    let reply: string | undefined;
-    for (const model of modelsToTry) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-            }),
-          }
-        );
-        if (!res.ok) continue;
-        const json = (await res.json()) as {
-          candidates?: { content?: { parts?: { text?: string }[] } }[];
-        };
-        const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (candidate) {
-          reply = candidate;
-          break;
+  const contents = [
+    ...recentHistory,
+    { role: 'user', parts: [{ text: question }] },
+  ];
+
+  const configuredModel = (process.env.EXPO_PUBLIC_GEMINI_MODEL || '').trim();
+  // Benchmark-verified fastest Gemini models with function calling first (~1.4s vs ~16s!).
+  const modelsToTry = Array.from(
+    new Set(
+      [
+        configuredModel && configuredModel !== 'gemini-3.5-flash' ? configuredModel : '',
+        'gemini-flash-lite-latest',
+        'gemini-3-flash-preview',
+        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash',
+      ].filter(Boolean)
+    )
+  );
+
+  let lastErr = '';
+  for (const model of modelsToTry) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            tools: [{ functionDeclarations: MENTOR_TOOL_DECLARATIONS }],
+            generationConfig: { temperature: 0.3, maxOutputTokens: 450 },
+          }),
         }
-      } catch {
+      );
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        lastErr = `Gemini API (${res.status}) on ${model}: ${body.slice(0, 140)}`;
+        // Only try next model on 404/400 model errors or 429/503 transient errors
+        if (res.status === 401 || res.status === 403) break;
         continue;
       }
+
+      const json = (await res.json()) as {
+        candidates?: {
+          content?: {
+            parts?: {
+              text?: string;
+              functionCall?: { name: string; args?: Record<string, unknown> };
+            }[];
+          };
+        }[];
+      };
+
+      const parts = json.candidates?.[0]?.content?.parts || [];
+      const toolCalls: MentorToolCall[] = parts
+        .filter((p) => Boolean(p.functionCall?.name))
+        .map((p) => ({
+          name: p.functionCall!.name,
+          args: p.functionCall!.args || {},
+        }));
+      const textReply = parts
+        .map((p) => p.text || '')
+        .join('\n')
+        .trim();
+
+      if (toolCalls.length > 0) {
+        const { results, navigateTarget } = await executeMentorToolCalls(toolCalls);
+        const summaryLines = results.map((r) => `${r.ok ? 'Done:' : 'Failed:'} ${r.summary}`).join('\n');
+        const finalText = textReply ? `${textReply}\n\n${summaryLines}` : summaryLines;
+        return {
+          text: finalText,
+          source: 'gemini',
+          executedActions: results,
+          action: navigateTarget
+            ? {
+                label: `Open ${navigateTarget.charAt(0).toUpperCase() + navigateTarget.slice(1)}`,
+                target: navigateTarget as MentorAction['target'],
+              }
+            : undefined,
+        };
+      }
+
+      if (textReply) {
+        return { text: textReply, source: 'gemini' };
+      }
+
+      lastErr = `Empty response from ${model}`;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        lastErr = `Request timed out on ${model}`;
+      } else {
+        lastErr = err instanceof Error ? err.message : 'Network error calling Gemini';
+      }
+      continue;
+    } finally {
+      clearTimeout(timeoutId);
     }
-    if (!reply) throw new Error('Empty AI reply');
-    return { text: reply, source: 'gemini' };
-  } catch {
-    const fallback = answerWithOfflineMentor(data, question);
-    return { ...fallback, source: 'offline' };
   }
+
+  return {
+    text: `Could not reach Gemini right now: ${lastErr || 'Please try again in a second.'}`,
+    source: 'error',
+  };
 }

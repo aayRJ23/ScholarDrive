@@ -64,7 +64,16 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   // Basic login uses app's OAuth client; personal Drive sync ALWAYS uses THIS user's OWN Client ID!
   const loginClientId = GOOGLE_OAUTH_CONFIG.webClientId || '';
-  const activeDriveClientId = driveClientIdInput.trim();
+  const activeDriveClientId = (driveClientIdInput || rememberedClientId).trim();
+  const maskedClientId = rememberedClientId
+    ? `${rememberedClientId.slice(0, 12)}…${rememberedClientId.slice(-26)}`
+    : '';
+  const needsDriveResume = Boolean(
+    sync.account?.driveConnected &&
+      (sync.account.hasDriveScope === false ||
+        !sync.account.accessToken ||
+        Boolean(sync.account.expiresAt && sync.account.expiresAt <= Date.now() + 30_000))
+  );
   const redirectUri = GOOGLE_OAUTH_CONFIG.redirectUri;
 
   const startOAuth = async (purpose: 'login' | 'drive') => {
@@ -101,10 +110,10 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
         expiresAt: Date.now() + (res.expiresIn || 3600) * 1000,
       };
       if (purpose === 'login') {
-        await signInWithGoogleAccount({ ...acc, driveConnected: false });
-        showToast('Google account linked permanently!');
+        await signInWithGoogleAccount({ ...acc, driveConnected: false, hasDriveScope: false });
+        showToast('Signed in with Google!');
       } else {
-        await connectGoogleAccount({ ...acc, driveConnected: true }, cid);
+        await connectGoogleAccount({ ...acc, driveConnected: true, hasDriveScope: true }, cid);
         showToast('Google Drive connected & synced!');
       }
     } catch (err) {
@@ -116,16 +125,26 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   const handleManualSync = async () => {
     setSyncingBtn(true);
-    const res = await syncNow('manual');
-    setSyncingBtn(false);
-    showToast(res.message);
+    try {
+      const res = await syncNow('manual');
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sync failed — please retry.');
+    } finally {
+      setSyncingBtn(false);
+    }
   };
 
   const handleCleanConflicts = async () => {
     setCleaningBtn(true);
-    const res = await cleanConflictFiles();
-    setCleaningBtn(false);
-    showToast(res.message);
+    try {
+      const res = await cleanConflictFiles();
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Cleanup failed — please retry.');
+    } finally {
+      setCleaningBtn(false);
+    }
   };
 
   const handleWipeDrive = () => {
@@ -139,9 +158,14 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
           style: 'destructive',
           onPress: async () => {
             setWipingBtn(true);
-            const res = await wipeDriveAndDisconnect();
-            setWipingBtn(false);
-            if (!res.ok) showToast(res.message);
+            try {
+              const res = await wipeDriveAndDisconnect();
+              if (!res.ok) showToast(res.message);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not wipe Drive files.');
+            } finally {
+              setWipingBtn(false);
+            }
           },
         },
       ]
@@ -172,16 +196,20 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
             <Text style={{ fontSize: 15.5, fontWeight: '800', color: theme.text }}>Google Drive Sync</Text>
           </View>
           <Badge
-            label={sync.status.replace('_', ' ').toUpperCase()}
+            label={
+              needsDriveResume
+                ? 'LINKED'
+                : sync.status.replace('_', ' ').toUpperCase()
+            }
             bg={
-              sync.status === 'synced'
+              needsDriveResume || sync.status === 'synced'
                 ? theme.successSoft
                 : sync.status === 'offline' || sync.status === 'error'
                   ? theme.warningSoft
                   : theme.primarySoft
             }
             fg={
-              sync.status === 'synced'
+              needsDriveResume || sync.status === 'synced'
                 ? theme.success
                 : sync.status === 'offline' || sync.status === 'error'
                   ? theme.warning
@@ -209,26 +237,55 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                 <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginBottom: 4 }}>
                   Last synced: {formatRelativeTime(sync.lastSyncedAt)} • Pending changes: {sync.pendingChanges}
                 </Text>
-                <Text style={{ fontSize: 11, color: theme.textMuted, marginBottom: 8 }}>
+                <Text style={{ fontSize: 11, color: theme.textMuted, marginBottom: maskedClientId ? 3 : 8 }}>
                   Folder: My Drive / ScholarDrive / db_sync.json (updated in place)
                 </Text>
-                {sync.lastError ? (
+                {maskedClientId ? (
+                  <Text style={{ fontSize: 10.5, color: theme.textMuted, marginBottom: 8 }}>
+                    Saved Client ID: {maskedClientId}
+                  </Text>
+                ) : null}
+                {needsDriveResume ? (
+                  <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginBottom: 6 }}>
+                    Drive link is saved for this account — tap Resume Drive Sync once (no re-typing needed).
+                  </Text>
+                ) : sync.lastError ? (
                   <Text style={{ fontSize: 11.5, color: theme.danger, marginBottom: 6 }}>{sync.lastError}</Text>
                 ) : null}
                 <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-                  <PrimaryButton
-                    theme={theme}
-                    label={syncingBtn ? 'Fetching...' : 'Fetch / Sync Drive'}
-                    icon="cloud-download-outline"
-                    onPress={handleManualSync}
-                    disabled={syncingBtn}
-                    style={{ flex: 1 }}
-                  />
+                  {needsDriveResume ? (
+                    <PrimaryButton
+                      theme={theme}
+                      label={oauthBusy ? 'Resuming...' : 'Resume Drive Sync'}
+                      icon="refresh-circle-outline"
+                      onPress={() => startOAuth('drive')}
+                      disabled={oauthBusy}
+                      style={{ flex: 1 }}
+                    />
+                  ) : (
+                    <PrimaryButton
+                      theme={theme}
+                      label={syncingBtn ? 'Fetching...' : 'Fetch / Sync Drive'}
+                      icon="cloud-download-outline"
+                      onPress={handleManualSync}
+                      disabled={syncingBtn}
+                      style={{ flex: 1 }}
+                    />
+                  )}
                   <PrimaryButton
                     theme={theme}
                     label="Unlink"
                     variant="secondary"
-                    onPress={disconnectGoogleAccount}
+                    onPress={() =>
+                      Alert.alert(
+                        'Unlink Google Drive?',
+                        `Removes the saved Drive link & Client ID for ${sync.account?.email}. Your files inside Google Drive stay untouched.`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Unlink Drive', style: 'destructive', onPress: () => disconnectGoogleAccount() },
+                        ]
+                      )
+                    }
                   />
                 </View>
                 <PrimaryButton
@@ -298,8 +355,8 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                 Alert.alert(
                   'Log Out & Clear Cache?',
                   sync.pendingChanges > 0
-                    ? `You have ${sync.pendingChanges} unsynced local change(s). Logging out deletes all local cache, cached accounts & Drive links on this device. Saved Drive files remain safe.`
-                    : 'Logging out deletes all local cache, cached accounts & Drive links on this device. Your saved files in Google Drive stay safe and will be fetched again next time you connect.',
+                    ? `You have ${sync.pendingChanges} unsynced local change(s). Logging out clears all local data & session tokens. Your saved Drive link for ${sync.account?.email} stays remembered for next time (unless you tap Unlink).`
+                    : `Logging out clears all local data & session tokens on this device. Your saved Drive link for ${sync.account?.email} stays remembered (other accounts will see blank), and Drive files stay safe.`,
                   [
                     { text: 'Cancel', style: 'cancel' },
                     { text: 'Log Out & Wipe Cache', style: 'destructive', onPress: () => logout() },

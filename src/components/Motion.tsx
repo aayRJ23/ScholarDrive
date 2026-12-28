@@ -3,13 +3,15 @@ import React, { useEffect, useRef } from 'react';
 import {
   Animated,
   Easing,
-  KeyboardAvoidingView,
+  Keyboard,
+  KeyboardEvent,
   Platform,
   Pressable,
   StyleProp,
   View,
   ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /**
  * Tactile spring-scaled pressable (Apple-style micro-interaction + optional haptic tap).
@@ -18,6 +20,7 @@ export function PressableScale({
   children,
   onPress,
   style,
+  containerStyle,
   disabled,
   scaleTo = 0.965,
   haptic = false,
@@ -25,6 +28,7 @@ export function PressableScale({
   children: React.ReactNode;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
+  containerStyle?: StyleProp<ViewStyle>;
   disabled?: boolean;
   scaleTo?: number;
   haptic?: boolean;
@@ -49,7 +53,7 @@ export function PressableScale({
       }}
       onPressIn={() => animateTo(scaleTo)}
       onPressOut={() => animateTo(1)}
-      style={{ opacity: disabled ? 0.55 : 1 }}
+      style={[containerStyle, { opacity: disabled ? 0.55 : 1 }]}
     >
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
@@ -182,15 +186,59 @@ export function AnimatedProgressBar({
 }
 
 /**
- * Ensures iOS keyboard never covers modal inputs or Save buttons.
+ * Smooth, curve-matched keyboard avoidance that works reliably inside BOTH normal screens
+ * and iOS `presentationStyle="pageSheet"` Modals (fixes composer overlap!).
  */
-export function KeyboardSafe({ children }: { children: React.ReactNode }) {
+export function KeyboardSafe({
+  children,
+  onKeyboardShow,
+  style,
+}: {
+  children: React.ReactNode;
+  onKeyboardShow?: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const insets = useSafeAreaInsets();
+  const padBottom = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const onShow = (e: KeyboardEvent) => {
+      const kbHeight = e.endCoordinates?.height || 0;
+      const offset = Math.max(0, kbHeight - (Platform.OS === 'ios' ? Math.max(0, insets.bottom - 4) : 0));
+      const duration = Platform.OS === 'ios' ? Math.max(180, e.duration || 250) : 180;
+      Animated.timing(padBottom, {
+        toValue: offset,
+        duration,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: false,
+      }).start();
+      onKeyboardShow?.();
+    };
+
+    const onHide = (e: KeyboardEvent) => {
+      const duration = Platform.OS === 'ios' ? Math.max(160, e.duration || 220) : 160;
+      Animated.timing(padBottom, {
+        toValue: 0,
+        duration,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: false,
+      }).start();
+    };
+
+    const subShow = Keyboard.addListener(showEvent, onShow);
+    const subHide = Keyboard.addListener(hideEvent, onHide);
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, [padBottom, insets.bottom, onKeyboardShow]);
+
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <Animated.View style={[{ flex: 1, paddingBottom: padBottom }, style]}>
       {children}
-    </KeyboardAvoidingView>
+    </Animated.View>
   );
 }

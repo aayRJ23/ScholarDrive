@@ -21,8 +21,16 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { createId } from '../utils/id';
+import { FormattedText } from './FormattedText';
 import { FadeSlideIn, KeyboardSafe, PressableScale, PulseDot } from './Motion';
 import { Badge, LabeledInput, PrimaryButton } from './UI';
+
+const THINKING_PHRASES = [
+  'Thinking...',
+  'Checking your schedule...',
+  'Putting it together...',
+  'Almost ready...',
+];
 
 export function MentorChatModal({
   visible,
@@ -42,22 +50,36 @@ export function MentorChatModal({
   const updateSettings = useAppStore((s) => s.updateSettings);
   const showToast = useAppStore((s) => s.showToast);
 
+  const envGeminiKey = (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+  const activeGeminiKey = (data.settings.geminiApiKey || envGeminiKey).trim();
   const [messages, setMessages] = useState<MentorMessage[]>([
     {
       id: 'welcome',
       role: 'mentor',
-      source: 'offline',
-      text: `Hey ${data.settings.userName || 'Scholar'}! I read your live timetable, attendance, homework, exams & focus logs. Ask me anything — works 100% offline (or plug in your free Gemini API key in the gear icon for full AI chat!).`,
+      source: activeGeminiKey && sync.isOnline ? 'gemini' : 'offline',
+      text: activeGeminiKey
+        ? `Hey ${data.settings.userName || 'Scholar'}! I have your live timetable, attendance, homework, exams & focus logs. Ask me anything OR tell me to do it — e.g. "Add ML homework due tomorrow 5pm urgent", "Mark CS501 present today", or "Set weekday biometric reminder at 9:15am"!`
+        : `Hey ${data.settings.userName || 'Scholar'}! I read your live timetable, attendance, homework, exams & focus logs. Plug in a Gemini API key (key icon) for full live AI chat & actions!`,
       createdAt: new Date().toISOString(),
     },
   ]);
   const [input, setInput] = useState('');
-  const envGeminiKey = (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
-  const activeGeminiKey = (data.settings.geminiApiKey || envGeminiKey).trim();
   const [thinking, setThinking] = useState(false);
+  const [phraseIdx, setPhraseIdx] = useState(0);
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(data.settings.geminiApiKey || '');
   const scrollRef = useRef<ScrollViewInstance | null>(null);
+
+  useEffect(() => {
+    if (!thinking) {
+      setPhraseIdx(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setPhraseIdx((i) => (i + 1) % THINKING_PHRASES.length);
+    }, 1400);
+    return () => clearInterval(timer);
+  }, [thinking]);
 
   const send = async (textRaw: string) => {
     const q = textRaw.trim();
@@ -75,15 +97,22 @@ export function MentorChatModal({
     setThinking(true);
 
     try {
-      // Subtle natural thinking beat so response feels crisp & conversational
-      await new Promise((r) => setTimeout(r, activeGeminiKey ? 50 : 280));
+      // Read freshest store snapshot right before calling Gemini Cloud
+      const st = useAppStore.getState();
       const reply = await askMentor({
-        data,
+        data: st.data,
         question: q,
-        isOnline: sync.isOnline,
+        history: messages,
+        isOnline: st.sync.isOnline,
         geminiApiKey: activeGeminiKey,
+        driveConnected: Boolean(st.sync.account?.driveConnected),
+        lastSyncedAt: st.sync.lastSyncedAt,
       });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      Haptics.notificationAsync(
+        reply.source === 'error'
+          ? Haptics.NotificationFeedbackType.Error
+          : Haptics.NotificationFeedbackType.Success
+      ).catch(() => {});
       setMessages((prev) => [
         ...prev,
         {
@@ -92,17 +121,18 @@ export function MentorChatModal({
           source: reply.source,
           text: reply.text,
           action: reply.action,
+          executedActions: reply.executedActions,
           createdAt: new Date().toISOString(),
         },
       ]);
-    } catch {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           id: createId('m_err'),
           role: 'mentor',
-          source: 'offline',
-          text: 'Could not reach AI right now — please try again in a second.',
+          source: 'error',
+          text: `Could not reach Gemini right now: ${err instanceof Error ? err.message : 'Request failed.'}`,
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -112,8 +142,15 @@ export function MentorChatModal({
     }
   };
 
+  const lastSeedRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (visible && initialQuestion) {
+    if (!visible) {
+      lastSeedRef.current = null;
+      return;
+    }
+    if (initialQuestion && lastSeedRef.current !== initialQuestion) {
+      lastSeedRef.current = initialQuestion;
       send(initialQuestion);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,8 +158,8 @@ export function MentorChatModal({
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.wrap, { backgroundColor: theme.bg }]}>
-        <KeyboardSafe>
+      <SafeAreaView style={[styles.wrap, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right', 'bottom']}>
+        <KeyboardSafe onKeyboardShow={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 90)}>
           {/* Sleek Midnight Navy Header matching Splash & Login screen DNA */}
           <View style={[styles.heroBar, { backgroundColor: theme.navy }]}>
             <View style={[styles.heroIcon, { borderColor: theme.heroBorder, backgroundColor: 'rgba(255,255,255,0.08)' }]}>
@@ -134,7 +171,7 @@ export function MentorChatModal({
                 <PulseDot color={activeGeminiKey && sync.isOnline ? '#34D399' : theme.heroAccent} size={6} />
                 <Text numberOfLines={1} style={styles.heroSub}>
                   {activeGeminiKey && sync.isOnline
-                    ? 'Gemini Live + Your ScholarDrive Data'
+                    ? 'Gemini Live • Connected to your app'
                     : 'Smart Offline Engine (Zero Cost)'}
                 </Text>
               </View>
@@ -202,17 +239,83 @@ export function MentorChatModal({
                   >
                     {!isUser ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                        <Ionicons name="sparkles" size={12} color={m.source === 'gemini' ? '#059669' : theme.primary} />
+                        <Ionicons
+                          name={m.source === 'error' ? 'alert-circle' : 'sparkles'}
+                          size={12}
+                          color={
+                            m.source === 'gemini'
+                              ? '#059669'
+                              : m.source === 'error'
+                                ? theme.danger
+                                : theme.primary
+                          }
+                        />
                         <Badge
-                          label={m.source === 'gemini' ? 'GEMINI AI' : 'SMART MENTOR'}
-                          bg={m.source === 'gemini' ? theme.successSoft : theme.primarySoft}
-                          fg={m.source === 'gemini' ? theme.success : theme.primary}
+                          label={
+                            m.source === 'gemini'
+                              ? 'GEMINI AI'
+                              : m.source === 'error'
+                                ? 'GEMINI ERROR'
+                                : 'OFFLINE ENGINE'
+                          }
+                          bg={
+                            m.source === 'gemini'
+                              ? theme.successSoft
+                              : m.source === 'error'
+                                ? theme.dangerSoft
+                                : theme.primarySoft
+                          }
+                          fg={
+                            m.source === 'gemini'
+                              ? theme.success
+                              : m.source === 'error'
+                                ? theme.danger
+                                : theme.primary
+                          }
                         />
                       </View>
                     ) : null}
-                    <Text selectable style={{ fontSize: 13.4, lineHeight: 19.5, color: isUser ? '#FFFFFF' : theme.text }}>
-                      {m.text}
-                    </Text>
+                    <FormattedText
+                      text={m.text}
+                      baseStyle={{ fontSize: 13.5, lineHeight: 20, color: isUser ? '#FFFFFF' : theme.text }}
+                      boldColor={isUser ? '#FFFFFF' : theme.text}
+                      codeBg={isUser ? 'rgba(255,255,255,0.16)' : theme.surfaceAlt}
+                      codeColor={isUser ? '#E0F2FE' : theme.primary}
+                    />
+                    {m.executedActions && m.executedActions.length > 0 ? (
+                      <View style={{ marginTop: 8, gap: 5 }}>
+                        {m.executedActions.map((act, idx) => (
+                          <View
+                            key={`${m.id}_act_${idx}`}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 6,
+                              paddingHorizontal: 9,
+                              paddingVertical: 5,
+                              borderRadius: 9,
+                              backgroundColor: act.ok ? theme.successSoft : theme.dangerSoft,
+                            }}
+                          >
+                            <Ionicons
+                              name={act.ok ? 'checkmark-circle' : 'close-circle'}
+                              size={14}
+                              color={act.ok ? theme.success : theme.danger}
+                            />
+                            <Text
+                              style={{
+                                flex: 1,
+                                fontSize: 11.5,
+                                fontWeight: '700',
+                                color: act.ok ? theme.success : theme.danger,
+                              }}
+                            >
+                              {act.summary}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
                     {m.action ? (
                       <PressableScale
                         haptic
@@ -234,10 +337,18 @@ export function MentorChatModal({
             })}
 
             {thinking ? (
-              <View style={[styles.bubble, styles.botBubble, { backgroundColor: theme.surface, borderColor: theme.borderLight, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
-                <PulseDot color={theme.primary} size={8} />
-                <Text style={{ fontSize: 12.5, color: theme.textMuted, fontWeight: '600' }}>Analyzing your schedule...</Text>
-              </View>
+              <FadeSlideIn offsetY={6} duration={180}>
+                <View style={[styles.bubble, styles.botBubble, { backgroundColor: theme.surface, borderColor: theme.borderLight, flexDirection: 'row', alignItems: 'center', gap: 9 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <PulseDot color={theme.primary} size={6} />
+                    <PulseDot color={theme.heroAccent} size={6} />
+                    <PulseDot color={theme.primary} size={6} />
+                  </View>
+                  <Text style={{ fontSize: 12.5, color: theme.textSecondary, fontWeight: '700' }}>
+                    {activeGeminiKey && sync.isOnline ? THINKING_PHRASES[phraseIdx] : 'Analyzing your schedule...'}
+                  </Text>
+                </View>
+              </FadeSlideIn>
             ) : null}
           </ScrollView>
 
