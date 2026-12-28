@@ -211,6 +211,7 @@ export type ThemeId =
   | 'skyscanner'
   | 'netflix'
   | 'vande_bharat'
+  | 'vande_bharat_light'
   | 'emerald'
   | 'royal';
 

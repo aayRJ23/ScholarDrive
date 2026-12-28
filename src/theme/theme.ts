@@ -153,35 +153,66 @@ export const NETFLIX_THEME: AppTheme = {
   tabBg: '#0E0E11',
 };
 
-// 🚄 Vande Bharat Sleeper Edition — Saffron/Bhagwa Orange + Sleek Dark Charcoal-Black!
+// 🚄 Vande Bharat Sleeper (Dark) — refined warm matte saffron + sleek charcoal-black!
 export const VANDE_BHARAT_THEME: AppTheme = {
   id: 'vande_bharat',
   isDark: true,
-  bg: '#0E1013',
-  surface: '#171B20',
-  surfaceAlt: '#22272F',
-  surfaceElevated: '#1E232A',
-  border: '#363D48',
-  borderLight: '#282E38',
-  text: '#FAF6F2',
-  textSecondary: '#D8DDE4',
-  textMuted: '#9BA4B2',
-  primary: '#FF6B00',
-  primarySoft: '#361D0A',
+  bg: '#101318',
+  surface: '#191E25',
+  surfaceAlt: '#242A33',
+  surfaceElevated: '#1F252E',
+  border: '#343C47',
+  borderLight: '#282F39',
+  text: '#F7F4F0',
+  textSecondary: '#D5DAE2',
+  textMuted: '#98A1B0',
+  primary: '#F28C38', // Softer warm saffron-orange (easy on eyes!)
+  primarySoft: '#332214',
   primaryText: '#FFFFFF',
-  accent: '#FF9E2C',
-  accentSoft: '#33220E',
+  accent: '#F7AE6A',
+  accentSoft: '#2E2318',
   success: '#10B981',
   successSoft: '#0E2D24',
   warning: '#FBBF24',
   warningSoft: '#342608',
   danger: '#F43F5E',
   dangerSoft: '#36141C',
-  navy: '#1A1109',
-  heroAccent: '#FF7A14',
-  heroSoftText: '#FFC085',
-  heroBorder: 'rgba(255, 122, 20, 0.42)',
-  tabBg: '#121519',
+  navy: '#1B1510',
+  heroAccent: '#F59E56',
+  heroSoftText: '#FFD1A6',
+  heroBorder: 'rgba(245, 158, 86, 0.36)',
+  tabBg: '#13171D',
+};
+
+// 🚄 Vande Bharat Daylight (Light Inverted Livery!) — warm ivory + white cards + charcoal text + soft saffron!
+export const VANDE_BHARAT_LIGHT_THEME: AppTheme = {
+  id: 'vande_bharat_light',
+  isDark: false,
+  bg: '#FBF5EE', // Soft warm cream-white (zero harsh glare!)
+  surface: '#FFFFFF',
+  surfaceAlt: '#F4E8DC', // Delicate saffron-sand tint
+  surfaceElevated: '#FFFFFF',
+  border: '#E4CEB9',
+  borderLight: '#EFE0D0',
+  text: '#181B20', // Crisp sleek train-charcoal text
+  textSecondary: '#393E47',
+  textMuted: '#6D6862',
+  primary: '#E07222', // Balanced warm saffron primary
+  primarySoft: '#FCEADF',
+  primaryText: '#FFFFFF',
+  accent: '#1F242C', // Charcoal secondary accent (inverted!)
+  accentSoft: '#EAECEE',
+  success: '#059669',
+  successSoft: '#E6F7F0',
+  warning: '#C86A08',
+  warningSoft: '#FFF1DE',
+  danger: '#D13B4B',
+  dangerSoft: '#FDECEF',
+  navy: '#1C2026', // Sleek dark-graphite hero card contrasting warm light canvas!
+  heroAccent: '#FFA55C',
+  heroSoftText: '#FFD5B0',
+  heroBorder: 'rgba(255, 165, 92, 0.38)',
+  tabBg: '#FFFFFF',
 };
 
 // 🌲 Emerald Studio Theme — deep graphite-green + Spotify-style vibrant emerald!
@@ -258,7 +289,8 @@ export const THEME_OPTIONS: ThemeOptionMeta[] = [
   { id: 'light', label: 'Light', tagline: 'Crisp classic', swatches: ['#F4F6FA', '#FFFFFF', '#0F4C81'] },
   { id: 'dark', label: 'Midnight', tagline: 'Slate & sky', swatches: ['#090F1A', '#111A2B', '#3B82F6'] },
   { id: 'skyscanner', label: 'Sky Blue', tagline: 'Skyscanner airy', swatches: ['#ECF4FC', '#FFFFFF', '#0770E3'] },
-  { id: 'vande_bharat', label: 'Vande Bharat', tagline: 'Saffron × Black', swatches: ['#0E1013', '#171B20', '#FF6B00'] },
+  { id: 'vande_bharat', label: 'Vande Bharat', tagline: 'Charcoal × Soft Saffron', swatches: ['#101318', '#191E25', '#F28C38'] },
+  { id: 'vande_bharat_light', label: 'VB Daylight', tagline: 'Ivory × Saffron × Dark', swatches: ['#FBF5EE', '#1C2026', '#E07222'] },
   { id: 'netflix', label: 'Cinema', tagline: 'Netflix red/dark', swatches: ['#09090B', '#141418', '#E50914'] },
   { id: 'emerald', label: 'Emerald', tagline: 'Obsidian green', swatches: ['#08100C', '#101B15', '#1DB954'] },
   { id: 'royal', label: 'Twilight', tagline: 'Velvet violet', swatches: ['#0C0A17', '#151226', '#8B5CF6'] },
@@ -290,6 +322,8 @@ export function useAppTheme(preference: ThemeId): AppTheme {
       return NETFLIX_THEME;
     case 'vande_bharat':
       return VANDE_BHARAT_THEME;
+    case 'vande_bharat_light':
+      return VANDE_BHARAT_LIGHT_THEME;
     case 'emerald':
       return EMERALD_THEME;
     case 'royal':

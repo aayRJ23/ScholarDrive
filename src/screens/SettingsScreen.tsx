@@ -341,7 +341,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                   style={{
                     fontSize: 12.8,
                     fontWeight: '800',
-                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' ? '#0F172A' : '#FFFFFF',
+                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' || opt.id === 'vande_bharat_light' ? '#0F172A' : '#FFFFFF',
                     marginTop: 6,
                   }}
                 >
@@ -352,7 +352,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                   style={{
                     fontSize: 10.2,
                     fontWeight: '600',
-                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' ? '#475569' : '#CBD5E1',
+                    color: opt.id === 'light' || opt.id === 'skyscanner' || opt.id === 'system' || opt.id === 'vande_bharat_light' ? '#475569' : '#CBD5E1',
                   }}
                 >
                   {opt.tagline}
