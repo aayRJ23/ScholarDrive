@@ -1,6 +1,6 @@
 import { PersistedData } from '../types/models';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 /**
  * Clean empty starter state — ZERO dummy subjects, ZERO fake events, ZERO fake users.

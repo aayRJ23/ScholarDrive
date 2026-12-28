@@ -34,6 +34,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const logout = useAppStore((s) => s.logout);
   const disconnectGoogleAccount = useAppStore((s) => s.disconnectGoogleAccount);
   const syncNow = useAppStore((s) => s.syncNow);
+  const cleanConflictFiles = useAppStore((s) => s.cleanConflictFiles);
   const exportFullJson = useAppStore((s) => s.exportFullJson);
   const resetAllData = useAppStore((s) => s.resetAllData);
   const showToast = useAppStore((s) => s.showToast);
@@ -45,6 +46,7 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
   const [driveClientIdInput, setDriveClientIdInput] = useState(rememberedClientId);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
+  const [cleaningBtn, setCleaningBtn] = useState(false);
 
   // Sync the input cleanly whenever the signed-in Google account changes:
   // A NEW Google account ALWAYS starts with an EMPTY Client ID box!
@@ -111,6 +113,13 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
     showToast(res.message);
   };
 
+  const handleCleanConflicts = async () => {
+    setCleaningBtn(true);
+    const res = await cleanConflictFiles();
+    setCleaningBtn(false);
+    showToast(res.message);
+  };
+
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
@@ -169,8 +178,11 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
             {sync.account.driveConnected ? (
               <>
-                <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginBottom: 6 }}>
+                <Text style={{ fontSize: 11.5, color: theme.textSecondary, marginBottom: 4 }}>
                   Last synced: {formatRelativeTime(sync.lastSyncedAt)} • Pending changes: {sync.pendingChanges}
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.textMuted, marginBottom: 8 }}>
+                  Folder: My Drive / ScholarDrive / db_sync.json (updated in place)
                 </Text>
                 {sync.lastError ? (
                   <Text style={{ fontSize: 11.5, color: theme.danger, marginBottom: 6 }}>{sync.lastError}</Text>
@@ -191,6 +203,15 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
                     onPress={disconnectGoogleAccount}
                   />
                 </View>
+                <PrimaryButton
+                  theme={theme}
+                  label={cleaningBtn ? 'Cleaning...' : 'Clean Old Conflict Files'}
+                  icon="sparkles-outline"
+                  variant="secondary"
+                  onPress={handleCleanConflicts}
+                  disabled={cleaningBtn}
+                  style={{ marginBottom: 8 }}
+                />
               </>
             ) : (
               <>
@@ -416,14 +437,18 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
         </View>
         <PrimaryButton
           theme={theme}
-          label="Reset to Clean Starter Template"
+          label="Factory Reset (Clear Data & Accounts)"
           icon="trash-outline"
           variant="danger"
           onPress={() =>
-            Alert.alert('Reset All Local Data?', 'This clears all local notes, subjects, reminders & vault docs on this device.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Reset', style: 'destructive', onPress: () => resetAllData() },
-            ])
+            Alert.alert(
+              'Factory Reset Everything?',
+              'This removes ALL local subjects, notes, reminders, vault docs, AND cached Google accounts/Drive links on this device so you start 100% from scratch.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Reset Everything', style: 'destructive', onPress: () => resetAllData() },
+              ]
+            )
           }
         />
       </Card>

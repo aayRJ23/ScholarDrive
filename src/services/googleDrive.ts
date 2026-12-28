@@ -59,7 +59,11 @@ export async function ensureFolder(
   ];
   if (parentId) qParts.push(`'${parentId}' in parents`);
   const q = encodeURIComponent(qParts.join(' and '));
-  const searchRes = await driveFetch(`${DRIVE_API}/files?q=${q}&fields=files(id,name)&pageSize=5`, accessToken);
+  // Always pick the oldest matching folder deterministically so we never spawn duplicate folders.
+  const searchRes = await driveFetch(
+    `${DRIVE_API}/files?q=${q}&orderBy=createdTime&fields=files(id,name)&pageSize=5`,
+    accessToken
+  );
   const searchData = (await searchRes.json()) as { files?: { id: string }[] };
   if (searchData.files && searchData.files.length > 0) {
     return searchData.files[0].id;
@@ -93,13 +97,24 @@ export async function ensureScholarDriveTree(accessToken: string): Promise<{
   return { rootFolderId, coursesFolderId, voiceFolderId, vaultFolderId };
 }
 
-export async function findSyncFile(accessToken: string, rootFolderId: string): Promise<string | undefined> {
+async function findFileInFolder(
+  accessToken: string,
+  rootFolderId: string,
+  filename: string
+): Promise<string | undefined> {
   const q = encodeURIComponent(
-    `name = '${SYNC_FILENAME}' and '${rootFolderId}' in parents and trashed = false`
+    `name = '${filename.replace(/'/g, "\\'")}' and '${rootFolderId}' in parents and trashed = false`
   );
-  const res = await driveFetch(`${DRIVE_API}/files?q=${q}&fields=files(id,name,modifiedTime)&pageSize=1`, accessToken);
+  const res = await driveFetch(
+    `${DRIVE_API}/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=5`,
+    accessToken
+  );
   const data = (await res.json()) as { files?: { id: string }[] };
   return data.files?.[0]?.id;
+}
+
+export async function findSyncFile(accessToken: string, rootFolderId: string): Promise<string | undefined> {
+  return findFileInFolder(accessToken, rootFolderId, SYNC_FILENAME);
 }
 
 function buildMultipartBody(metadata: Record<string, unknown>, content: string, contentType: string, boundary: string): string {
@@ -114,6 +129,10 @@ function buildMultipartBody(metadata: Record<string, unknown>, content: string, 
   );
 }
 
+/**
+ * Always updates the single `My Drive/ScholarDrive/db_sync.json` file IN PLACE via `PATCH` media upload.
+ * Zero duplicate files are ever created on edit or sync!
+ */
 export async function uploadSyncDataToDrive(
   account: GoogleAccountInfo,
   data: PersistedData
@@ -121,27 +140,19 @@ export async function uploadSyncDataToDrive(
   const rootFolderId = account.rootFolderId || (await ensureScholarDriveTree(account.accessToken)).rootFolderId;
   const existingId = account.syncFileId || (await findSyncFile(account.accessToken, rootFolderId));
 
-  // Strip local-only file URIs before uploading metadata index; encrypted payloads stay encrypted!
-  const sanitized: PersistedData = {
-    ...data,
-    settings: {
-      ...data.settings,
-      vaultPinHash: data.settings.vaultPinHash,
-    },
-  };
-  const jsonContent = JSON.stringify(sanitized);
-  const boundary = `sd_boundary_${Date.now()}`;
+  // Encrypted vault payloads stay encrypted inside db_sync.json.
+  const jsonContent = JSON.stringify(data);
 
   if (existingId) {
-    const body = buildMultipartBody({ name: SYNC_FILENAME }, jsonContent, 'application/json', boundary);
-    await driveFetch(`${DRIVE_UPLOAD}/files/${existingId}?uploadType=multipart`, account.accessToken, {
+    await driveFetch(`${DRIVE_UPLOAD}/files/${existingId}?uploadType=media`, account.accessToken, {
       method: 'PATCH',
-      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body,
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: jsonContent,
     });
     return { rootFolderId, syncFileId: existingId };
   }
 
+  const boundary = `sd_boundary_${Date.now()}`;
   const body = buildMultipartBody(
     { name: SYNC_FILENAME, parents: [rootFolderId], mimeType: 'application/json' },
     jsonContent,
@@ -159,7 +170,7 @@ export async function uploadSyncDataToDrive(
 
 export async function downloadSyncDataFromDrive(
   account: GoogleAccountInfo
-): Promise<{ data: PersistedData | null; rootFolderId: string; syncFileId?: string }> {
+): Promise<{ data: PersistedData | null; rootFolderId: string; syncFileId?: string; parseError?: boolean }> {
   const rootFolderId = account.rootFolderId || (await ensureScholarDriveTree(account.accessToken)).rootFolderId;
   const syncFileId = account.syncFileId || (await findSyncFile(account.accessToken, rootFolderId));
   if (!syncFileId) return { data: null, rootFolderId, syncFileId: undefined };
@@ -169,24 +180,40 @@ export async function downloadSyncDataFromDrive(
   try {
     return { data: JSON.parse(text) as PersistedData, rootFolderId, syncFileId };
   } catch {
-    return { data: null, rootFolderId, syncFileId };
+    return { data: null, rootFolderId, syncFileId, parseError: true };
   }
 }
 
-export async function createConflictBackupOnDrive(
+const BACKUP_FILENAME = 'db_sync_backup.json';
+
+/**
+ * Overwrites a SINGLE `db_sync_backup.json` inside `ScholarDrive/` (used only for corrupt JSON recovery).
+ */
+export async function saveSingleBackupOnDrive(
   account: GoogleAccountInfo,
   data: PersistedData
 ): Promise<void> {
   const rootFolderId = account.rootFolderId || (await ensureFolder(account.accessToken, ROOT_FOLDER_NAME));
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const existingBackupId = await findFileInFolder(account.accessToken, rootFolderId, BACKUP_FILENAME);
+  const jsonContent = JSON.stringify(data);
+
+  if (existingBackupId) {
+    await driveFetch(`${DRIVE_UPLOAD}/files/${existingBackupId}?uploadType=media`, account.accessToken, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: jsonContent,
+    });
+    return;
+  }
+
   const boundary = `sd_bak_${Date.now()}`;
   const body = buildMultipartBody(
     {
-      name: `db_sync_conflict_${stamp}.json`,
+      name: BACKUP_FILENAME,
       parents: [rootFolderId],
       mimeType: 'application/json',
     },
-    JSON.stringify(data),
+    jsonContent,
     'application/json',
     boundary
   );
@@ -198,7 +225,41 @@ export async function createConflictBackupOnDrive(
 }
 
 /**
- * Deterministic timestamp-based merge so offline edits from iPhone + iPad never silently vanish!
+ * Moves any old legacy `db_sync_conflict_*.json` files created by earlier versions to Drive Trash.
+ * Because we use least-privilege `drive.file` scope, this can ONLY see ScholarDrive-created files.
+ */
+export async function cleanupLegacyConflictFiles(
+  account: GoogleAccountInfo
+): Promise<{ rootFolderId: string; trashedCount: number }> {
+  const rootFolderId = account.rootFolderId || (await ensureFolder(account.accessToken, ROOT_FOLDER_NAME));
+  const q = encodeURIComponent(`name contains 'db_sync_conflict_' and trashed = false`);
+  let pageToken: string | undefined;
+  let trashedCount = 0;
+
+  do {
+    const tokenPart = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const res = await driveFetch(
+      `${DRIVE_API}/files?q=${q}&fields=nextPageToken,files(id,name)&pageSize=100${tokenPart}`,
+      account.accessToken
+    );
+    const json = (await res.json()) as { nextPageToken?: string; files?: { id: string; name: string }[] };
+    const files = json.files || [];
+    for (const file of files) {
+      await driveFetch(`${DRIVE_API}/files/${file.id}`, account.accessToken, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true }),
+      }).catch(() => {});
+      trashedCount++;
+    }
+    pageToken = json.nextPageToken;
+  } while (pageToken);
+
+  return { rootFolderId, trashedCount };
+}
+
+/**
+ * Deterministic timestamp-based merge so offline edits from iPhone + iPad merge cleanly into ONE `db_sync.json`!
  */
 export function mergePersistedData(local: PersistedData, remote: PersistedData): {
   merged: PersistedData;
@@ -206,7 +267,7 @@ export function mergePersistedData(local: PersistedData, remote: PersistedData):
 } {
   const localTime = new Date(local.updatedAt || 0).getTime();
   const remoteTime = new Date(remote.updatedAt || 0).getTime();
-  const hadConflict = Math.abs(localTime - remoteTime) > 1000 && localTime > 0 && remoteTime > 0;
+  let hadConflict = false;
 
   function mergeById<T extends { id: string; updatedAt?: string; createdAt?: string; completedAt?: string }>(
     a: T[],
@@ -217,6 +278,9 @@ export function mergePersistedData(local: PersistedData, remote: PersistedData):
     for (const item of b) map.set(item.id, item);
     for (const item of a) {
       const prev = map.get(item.id);
+      if (prev && stampOf(item) !== stampOf(prev) && JSON.stringify(item) !== JSON.stringify(prev)) {
+        hadConflict = true;
+      }
       if (!prev || stampOf(item) >= stampOf(prev)) {
         map.set(item.id, item);
       }

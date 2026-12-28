@@ -3,10 +3,27 @@ import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
 import { PersistedData, SyncState } from '../types/models';
 import { safeJsonParse } from '../utils/id';
 
-// Schema v2 keys — automatically resets any old v1 dummy data & cached dummy users!
-const DATA_KEY = '@scholardrive/data_v2';
-const BACKUP_KEY = '@scholardrive/data_backup_v2';
-const SYNC_META_KEY = '@scholardrive/sync_meta_v2';
+// Schema v3 keys — full scratch reset (wipes ALL v1/v2 dummy content, cached users & old Drive links!)
+const DATA_KEY = '@scholardrive/data_v3';
+const BACKUP_KEY = '@scholardrive/data_backup_v3';
+const SYNC_META_KEY = '@scholardrive/sync_meta_v3';
+
+const LEGACY_KEYS = [
+  '@scholardrive/data_v1',
+  '@scholardrive/data_backup_v1',
+  '@scholardrive/sync_meta_v1',
+  '@scholardrive/data_v2',
+  '@scholardrive/data_backup_v2',
+  '@scholardrive/sync_meta_v2',
+];
+
+let legacyCleanupPromise: Promise<void> | null = null;
+function ensureLegacyWiped(): Promise<void> {
+  if (!legacyCleanupPromise) {
+    legacyCleanupPromise = AsyncStorage.multiRemove(LEGACY_KEYS).catch(() => {});
+  }
+  return legacyCleanupPromise;
+}
 
 export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
   const defaults = buildDefaultData();
@@ -33,8 +50,7 @@ export function migrateData(raw: Partial<PersistedData> | null): PersistedData {
 
 export async function loadPersistedData(): Promise<{ data: PersistedData; recoveredFromBackup: boolean }> {
   try {
-    // One-time cleanup of old v1 dummy data keys
-    AsyncStorage.multiRemove(['@scholardrive/data_v1', '@scholardrive/data_backup_v1', '@scholardrive/sync_meta_v1']).catch(() => {});
+    await ensureLegacyWiped();
     const raw = await AsyncStorage.getItem(DATA_KEY);
     if (raw) {
       const parsed = safeJsonParse<Partial<PersistedData> | null>(raw, null);
@@ -69,6 +85,7 @@ export async function savePersistedData(data: PersistedData): Promise<void> {
 
 export async function loadSyncMeta(): Promise<Partial<SyncState>> {
   try {
+    await ensureLegacyWiped();
     const raw = await AsyncStorage.getItem(SYNC_META_KEY);
     return safeJsonParse<Partial<SyncState>>(raw, {});
   } catch {
@@ -108,4 +125,8 @@ export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
 
 export async function clearAllLocalData(): Promise<void> {
   await AsyncStorage.multiRemove([DATA_KEY, BACKUP_KEY]);
+}
+
+export async function clearAllSyncMeta(): Promise<void> {
+  await AsyncStorage.multiRemove([SYNC_META_KEY, ...LEGACY_KEYS]);
 }

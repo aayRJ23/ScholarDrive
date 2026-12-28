@@ -1,14 +1,16 @@
 import { create } from 'zustand';
 import { buildDefaultData, CURRENT_SCHEMA_VERSION } from '../data/defaultSeed';
 import {
-  createConflictBackupOnDrive,
+  cleanupLegacyConflictFiles,
   downloadSyncDataFromDrive,
   mergePersistedData,
+  saveSingleBackupOnDrive,
   uploadSyncDataToDrive,
 } from '../services/googleDrive';
 import { cancelNotification, scheduleReminderNotification } from '../services/notifications';
 import {
   clearAllLocalData,
+  clearAllSyncMeta,
   loadPersistedData,
   loadSyncMeta,
   savePersistedData,
@@ -64,6 +66,7 @@ interface AppStore {
   logout: () => Promise<void>;
   disconnectGoogleAccount: () => Promise<void>;
   syncNow: (reason?: string) => Promise<{ ok: boolean; message: string }>;
+  cleanConflictFiles: () => Promise<{ ok: boolean; message: string }>;
 
   // Settings
   updateSettings: (patch: Partial<AppSettings>) => void;
@@ -344,7 +347,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       get().showToast('Google Drive unlinked. Your Google login & local data stay safe.');
     },
 
-    syncNow: async () => {
+    syncNow: async (reason) => {
       const { sync, data } = get();
       if (!sync.isOnline) {
         set((s) => ({ sync: { ...s.sync, status: 'offline' } }));
@@ -359,18 +362,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       try {
         const remoteRes = await downloadSyncDataFromDrive(sync.account);
         let finalData = data;
-        let backupNote = '';
+        let note = '';
 
-        if (remoteRes.data) {
-          const { merged, hadConflict } = mergePersistedData(data, remoteRes.data);
-          if (hadConflict) {
-            // Save safety conflict snapshot to Drive before writing merged version!
-            await createConflictBackupOnDrive(
-              { ...sync.account, rootFolderId: remoteRes.rootFolderId },
-              data
-            ).catch(() => {});
-            backupNote = ' (Merged multi-device changes + saved conflict backup)';
-          }
+        if (remoteRes.parseError) {
+          // Remote JSON was corrupt — save ONE overwritten backup before replacing db_sync.json in place.
+          await saveSingleBackupOnDrive(
+            { ...sync.account, rootFolderId: remoteRes.rootFolderId },
+            data
+          ).catch(() => {});
+          note = ' (Recovered corrupt file)';
+        } else if (remoteRes.data) {
+          // Deterministically merge item-by-item and ALWAYS update the single db_sync.json in place!
+          const { merged } = mergePersistedData(data, remoteRes.data);
           finalData = merged;
           await savePersistedData(finalData);
         }
@@ -383,6 +386,19 @@ export const useAppStore = create<AppStore>((set, get) => {
           },
           finalData
         );
+
+        // On connect or manual sync, automatically tidy up any legacy db_sync_conflict_* spam files.
+        let cleaned = 0;
+        if (reason === 'manual' || reason === 'connect') {
+          const cleanRes = await cleanupLegacyConflictFiles({
+            ...sync.account,
+            rootFolderId: uploadRes.rootFolderId,
+          }).catch(() => ({ rootFolderId: uploadRes.rootFolderId, trashedCount: 0 }));
+          cleaned = cleanRes.trashedCount;
+        }
+        if (cleaned > 0) {
+          note += ` • Cleaned ${cleaned} old conflict file${cleaned === 1 ? '' : 's'}`;
+        }
 
         const nowIso = new Date().toISOString();
         const emailKey = sync.account.email.trim().toLowerCase();
@@ -410,7 +426,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         };
         set({ data: finalData, sync: updatedSync });
         await saveSyncMeta(updatedSync);
-        return { ok: true, message: `Synced to Google Drive${backupNote}.` };
+        return { ok: true, message: `Updated db_sync.json in ScholarDrive/${note}.` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Sync failed';
         const friendly =
@@ -421,6 +437,32 @@ export const useAppStore = create<AppStore>((set, get) => {
           sync: { ...s.sync, status: 'error', lastError: friendly },
         }));
         return { ok: false, message: friendly };
+      }
+    },
+
+    cleanConflictFiles: async () => {
+      const { sync } = get();
+      if (!sync.isOnline) {
+        return { ok: false, message: 'Connect to internet to clean Drive files.' };
+      }
+      if (!sync.account || !sync.account.driveConnected) {
+        return { ok: false, message: 'Connect Google Drive first.' };
+      }
+      try {
+        const res = await cleanupLegacyConflictFiles(sync.account);
+        if (res.trashedCount === 0) {
+          return { ok: true, message: 'Drive is already clean — zero conflict files found.' };
+        }
+        return {
+          ok: true,
+          message: `Moved ${res.trashedCount} old conflict file${res.trashedCount === 1 ? '' : 's'} to Drive Trash!`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Cleanup failed';
+        return {
+          ok: false,
+          message: msg === 'GOOGLE_TOKEN_EXPIRED' ? 'Google session expired — reconnect Drive.' : msg,
+        };
       }
     },
 
@@ -755,15 +797,29 @@ export const useAppStore = create<AppStore>((set, get) => {
     exportFullJson: () => JSON.stringify(get().data, null, 2),
 
     resetAllData: async () => {
-      await clearAllLocalData();
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      await Promise.all([clearAllLocalData(), clearAllSyncMeta()]);
       const fresh = buildDefaultData();
       await savePersistedData(fresh);
       set((s) => ({
         data: fresh,
         vaultUnlocked: false,
-        sync: { ...s.sync, pendingChanges: 0 },
+        activeTab: 'today',
+        sync: {
+          status: s.sync.isOnline ? 'local_only' : 'offline',
+          pendingChanges: 0,
+          isOnline: s.sync.isOnline,
+          authCompleted: false,
+          account: undefined,
+          googleClientIdWeb: undefined,
+          savedDriveLinks: {},
+          redirectUriOverride: 'https://auth.expo.io/@aayushraj23/scholardrive',
+        },
       }));
-      get().showToast('Reset complete. Fresh starter template loaded.');
+      get().showToast('Factory reset complete. Starting 100% from scratch.');
     },
   };
 });
