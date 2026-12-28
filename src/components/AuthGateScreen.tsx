@@ -1,8 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as AuthSession from 'expo-auth-session';
 import * as Clipboard from 'expo-clipboard';
-import * as WebBrowser from 'expo-web-browser';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Image,
@@ -14,23 +12,16 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DEFAULT_EXPO_PROXY_REDIRECT, launchGoogleOAuth } from '../services/googleAuth';
 import { fetchGoogleUserProfile } from '../services/googleDrive';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { FadeSlideIn, KeyboardSafe, PressableScale } from './Motion';
 import { LabeledInput, PrimaryButton } from './UI';
 
-WebBrowser.maybeCompleteAuthSession();
-
-const GOOGLE_DISCOVERY = {
-  authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-  tokenEndpoint: 'https://oauth2.googleapis.com/token',
-  revocationEndpoint: 'https://oauth2.googleapis.com/revoke',
-};
-
 // Login-only scopes first — Drive permission is requested cleanly inside Settings!
 const LOGIN_SCOPES = ['openid', 'profile', 'email'];
-const DEFAULT_REDIRECT_URI = 'https://auth.expo.io/@aayushraj23/scholardrive';
+const DEFAULT_REDIRECT_URI = DEFAULT_EXPO_PROXY_REDIRECT;
 
 export function AuthGateScreen({ theme }: { theme: AppTheme }) {
   const sync = useAppStore((s) => s.sync);
@@ -43,53 +34,50 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
   const [clientId, setClientId] = useState(sync.googleClientIdWeb || '');
   const [redirectUri, setRedirectUri] = useState(sync.redirectUriOverride || DEFAULT_REDIRECT_URI);
   const [showSetup, setShowSetup] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const effectiveRedirect = redirectUri.trim() || DEFAULT_REDIRECT_URI;
   const activeClientId = clientId.trim();
 
-  const [request, response, promptAsync] = AuthSession.useAuthRequest(
-    {
-      clientId: activeClientId || 'PLACEHOLDER_CLIENT_ID',
-      scopes: LOGIN_SCOPES,
-      responseType: AuthSession.ResponseType.Token,
-      redirectUri: effectiveRedirect,
-      usePKCE: false,
-    },
-    GOOGLE_DISCOVERY
-  );
-
-  useEffect(() => {
-    if (response?.type === 'success' && response.authentication?.accessToken) {
-      const token = response.authentication.accessToken;
-      fetchGoogleUserProfile(token)
-        .then((profile) =>
-          signInWithGoogleAccount({
-            email: profile.email,
-            name: profile.name,
-            picture: profile.picture,
-            accessToken: token,
-            expiresAt: Date.now() + (response.authentication?.expiresIn || 3600) * 1000,
-            driveConnected: false,
-          })
-        )
-        .then(() => showToast('Signed in! Connect Drive anytime in Drive tab.'))
-        .catch((err) => Alert.alert('Sign-in failed', err instanceof Error ? err.message : 'Try again.'));
-    } else if (response?.type === 'error') {
-      Alert.alert(
-        'Google Sign-In Error',
-        response.error?.description || response.error?.message || 'Check your Client ID & Redirect URI.'
-      );
-    }
-  }, [response, signInWithGoogleAccount, showToast]);
-
-  const handleContinueWithGoogle = async () => {
-    if (!activeClientId) {
+  const runGoogleLogin = async (overrideClientId?: string) => {
+    const cid = (overrideClientId ?? activeClientId).trim();
+    if (!cid) {
       setShowSetup(true);
       return;
     }
-    setGoogleClientIds({ web: activeClientId });
+    setGoogleClientIds({ web: cid });
     setRedirectUriOverride(effectiveRedirect);
-    await promptAsync();
+    setBusy(true);
+    try {
+      const res = await launchGoogleOAuth({
+        clientId: cid,
+        scopes: LOGIN_SCOPES,
+        proxyRedirectUri: effectiveRedirect,
+      });
+      if (res.cancelled) return;
+      if (!res.ok || !res.accessToken) {
+        Alert.alert('Google Sign-In Issue', res.error || 'Please try again.');
+        return;
+      }
+      const profile = await fetchGoogleUserProfile(res.accessToken);
+      await signInWithGoogleAccount({
+        email: profile.email,
+        name: profile.name,
+        picture: profile.picture,
+        accessToken: res.accessToken,
+        expiresAt: Date.now() + (res.expiresIn || 3600) * 1000,
+        driveConnected: false,
+      });
+      showToast('Signed in! Connect 5TB Drive inside the Drive sheet.');
+    } catch (err) {
+      Alert.alert('Sign-in failed', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleContinueWithGoogle = async () => {
+    await runGoogleLogin();
   };
 
   return (
@@ -131,11 +119,11 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
               haptic
               scaleTo={0.97}
               onPress={handleContinueWithGoogle}
-              disabled={!request && !!activeClientId}
+              disabled={busy}
               style={styles.googleBtn}
             >
               <Ionicons name="logo-google" size={20} color="#0F172A" />
-              <Text style={styles.googleBtnTxt}>Continue with Google</Text>
+              <Text style={styles.googleBtnTxt}>{busy ? 'Opening Google...' : 'Continue with Google'}</Text>
             </PressableScale>
 
             {/* Guest Mode Option */}
@@ -236,11 +224,10 @@ export function AuthGateScreen({ theme }: { theme: AppTheme }) {
                     showToast('Paste your Web Client ID first.');
                     return;
                   }
-                  setGoogleClientIds({ web: clientId.trim() });
-                  setRedirectUriOverride(effectiveRedirect);
+                  const cid = clientId.trim();
                   setShowSetup(false);
                   setTimeout(() => {
-                    promptAsync().catch(() => {});
+                    runGoogleLogin(cid).catch(() => {});
                   }, 300);
                 }}
               />

@@ -1,11 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as AuthSession from 'expo-auth-session';
 import * as Clipboard from 'expo-clipboard';
-import * as WebBrowser from 'expo-web-browser';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
-  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -14,6 +11,7 @@ import {
 } from 'react-native';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
+import { DEFAULT_EXPO_PROXY_REDIRECT, launchGoogleOAuth } from '../services/googleAuth';
 import { fetchGoogleUserProfile, GOOGLE_DRIVE_SCOPES } from '../services/googleDrive';
 import { sendInstantTestNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound } from '../services/sounds';
@@ -21,14 +19,6 @@ import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
 import { AlarmSoundId } from '../types/models';
 import { formatRelativeTime } from '../utils/date';
-
-WebBrowser.maybeCompleteAuthSession();
-
-const GOOGLE_DISCOVERY = {
-  authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-  tokenEndpoint: 'https://oauth2.googleapis.com/token',
-  revocationEndpoint: 'https://oauth2.googleapis.com/revoke',
-};
 
 export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: () => void }) {
   const { isTablet } = useLayout();
@@ -48,56 +38,15 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
 
   const [name, setName] = useState(data.settings.userName);
   const [inst, setInst] = useState(data.settings.institutionLabel);
-  const [iosClientId, setIosClientId] = useState(sync.googleClientIdIos || '');
   const [webClientId, setWebClientId] = useState(sync.googleClientIdWeb || '');
   const [redirectUriInput, setRedirectUriInput] = useState(
-    sync.redirectUriOverride || 'https://auth.expo.io/@aayushraj23/scholardrive'
+    sync.redirectUriOverride || DEFAULT_EXPO_PROXY_REDIRECT
   );
-  const [authPurpose, setAuthPurpose] = useState<'login' | 'drive'>('drive');
+  const [oauthBusy, setOauthBusy] = useState(false);
   const [syncingBtn, setSyncingBtn] = useState(false);
 
-  const redirectUri = redirectUriInput.trim() || 'https://auth.expo.io/@aayushraj23/scholardrive';
-  const activeClientId = Platform.OS === 'ios' ? webClientId.trim() || iosClientId.trim() : webClientId.trim() || iosClientId.trim();
-
-  const [request, response, promptAsync] = AuthSession.useAuthRequest(
-    {
-      clientId: activeClientId || 'PLACEHOLDER_CLIENT_ID',
-      scopes: authPurpose === 'login' ? ['openid', 'profile', 'email'] : GOOGLE_DRIVE_SCOPES,
-      responseType: AuthSession.ResponseType.Token,
-      redirectUri,
-      usePKCE: false,
-    },
-    GOOGLE_DISCOVERY
-  );
-
-  useEffect(() => {
-    if (response?.type === 'success' && response.authentication?.accessToken) {
-      const token = response.authentication.accessToken;
-      fetchGoogleUserProfile(token)
-        .then((profile) => {
-          const acc = {
-            email: profile.email,
-            name: profile.name,
-            picture: profile.picture,
-            accessToken: token,
-            expiresAt: Date.now() + (response.authentication?.expiresIn || 3600) * 1000,
-          };
-          return authPurpose === 'login'
-            ? signInWithGoogleAccount({ ...acc, driveConnected: false })
-            : connectGoogleAccount({ ...acc, driveConnected: true });
-        })
-        .then(() =>
-          showToast(
-            authPurpose === 'login'
-              ? 'Google account linked permanently!'
-              : 'Google Drive connected & synced!'
-          )
-        )
-        .catch((err) => showToast(err instanceof Error ? err.message : 'Google sign-in failed.'));
-    } else if (response?.type === 'error') {
-      showToast(response.error?.description || 'OAuth error — check Client ID & Redirect URI.');
-    }
-  }, [response, authPurpose, signInWithGoogleAccount, connectGoogleAccount, showToast]);
+  const redirectUri = redirectUriInput.trim() || DEFAULT_EXPO_PROXY_REDIRECT;
+  const activeClientId = webClientId.trim() || sync.googleClientIdWeb || '';
 
   const startOAuth = async (purpose: 'login' | 'drive') => {
     if (!activeClientId) {
@@ -107,10 +56,40 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
       );
       return;
     }
-    setAuthPurpose(purpose);
-    setGoogleClientIds({ ios: iosClientId.trim(), web: webClientId.trim() });
+    setGoogleClientIds({ web: activeClientId });
     setRedirectUriOverride(redirectUri);
-    await promptAsync();
+    setOauthBusy(true);
+    try {
+      const res = await launchGoogleOAuth({
+        clientId: activeClientId,
+        scopes: purpose === 'login' ? ['openid', 'profile', 'email'] : GOOGLE_DRIVE_SCOPES,
+        proxyRedirectUri: redirectUri,
+      });
+      if (res.cancelled) return;
+      if (!res.ok || !res.accessToken) {
+        Alert.alert('Google OAuth Issue', res.error || 'Please try again.');
+        return;
+      }
+      const profile = await fetchGoogleUserProfile(res.accessToken);
+      const acc = {
+        email: profile.email,
+        name: profile.name,
+        picture: profile.picture,
+        accessToken: res.accessToken,
+        expiresAt: Date.now() + (res.expiresIn || 3600) * 1000,
+      };
+      if (purpose === 'login') {
+        await signInWithGoogleAccount({ ...acc, driveConnected: false });
+        showToast('Google account linked permanently!');
+      } else {
+        await connectGoogleAccount({ ...acc, driveConnected: true });
+        showToast('Google Drive connected & synced!');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setOauthBusy(false);
+    }
   };
 
   const handleManualSync = async () => {
@@ -197,10 +176,10 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
             ) : (
               <PrimaryButton
                 theme={theme}
-                label="Connect Google Drive (5TB Sync)"
+                label={oauthBusy ? 'Connecting...' : 'Connect Google Drive (5TB Sync)'}
                 icon="cloud-upload-outline"
                 onPress={() => startOAuth('drive')}
-                disabled={!request && !!activeClientId}
+                disabled={oauthBusy}
                 style={{ marginBottom: 8 }}
               />
             )}
@@ -267,10 +246,10 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
             <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
               <PrimaryButton
                 theme={theme}
-                label="Sign in with Google"
+                label={oauthBusy ? 'Opening Google...' : 'Sign in with Google'}
                 icon="logo-google"
                 onPress={() => startOAuth('login')}
-                disabled={!request && !!activeClientId}
+                disabled={oauthBusy}
                 style={{ flex: 1 }}
               />
             </View>
