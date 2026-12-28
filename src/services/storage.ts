@@ -86,6 +86,7 @@ export async function saveSyncMeta(meta: Partial<SyncState>): Promise<void> {
       googleClientIdIos: meta.googleClientIdIos,
       googleClientIdWeb: meta.googleClientIdWeb,
       googleClientIdAndroid: meta.googleClientIdAndroid,
+      savedDriveLinks: meta.savedDriveLinks || {},
       account: meta.account
         ? {
             email: meta.account.email,

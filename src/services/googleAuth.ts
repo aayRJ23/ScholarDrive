@@ -43,10 +43,12 @@ export async function launchGoogleOAuth({
   clientId,
   scopes,
   proxyRedirectUri = DEFAULT_EXPO_PROXY_REDIRECT,
+  loginHint,
 }: {
   clientId: string;
   scopes: string[];
   proxyRedirectUri?: string;
+  loginHint?: string; // When set, skips redundant Google account chooser list!
 }): Promise<GoogleOAuthResult> {
   const cleanClientId = clientId.trim();
   const cleanProxy = proxyRedirectUri.trim().replace(/\/+$/, '');
@@ -60,6 +62,10 @@ export async function launchGoogleOAuth({
     const returnUrl = AuthSession.makeRedirectUri({ scheme: 'scholardrive' });
     const state = `sd_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
+    const promptParam = loginHint
+      ? `&login_hint=${encodeURIComponent(loginHint)}`
+      : `&prompt=select_account`;
+
     const googleAuthUrl =
       `https://accounts.google.com/o/oauth2/v2/auth` +
       `?client_id=${encodeURIComponent(cleanClientId)}` +
@@ -67,7 +73,7 @@ export async function launchGoogleOAuth({
       `&response_type=token` +
       `&scope=${encodeURIComponent(scopes.join(' '))}` +
       `&include_granted_scopes=true` +
-      `&prompt=select_account` +
+      promptParam +
       `&state=${encodeURIComponent(state)}`;
 
     const isExpoProxy = cleanProxy.startsWith('https://auth.expo.io/');

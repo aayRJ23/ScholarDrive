@@ -240,20 +240,24 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     signInWithGoogleAccount: async (account) => {
-      const prev = get().sync.account;
-      const keepDrive = prev && prev.email === account.email ? Boolean(prev.driveConnected) : false;
+      const emailKey = account.email.trim().toLowerCase();
+      const savedLinks = get().sync.savedDriveLinks || {};
+      const remembered = savedLinks[emailKey];
+      const hasRememberedDrive = Boolean(remembered) || Boolean(account.driveConnected);
+
       set((s) => ({
         sync: {
           ...s.sync,
           authCompleted: true,
+          lastSyncedAt: remembered?.lastSyncedAt || s.sync.lastSyncedAt,
           account: {
             ...account,
-            rootFolderId: prev && prev.email === account.email ? prev.rootFolderId : account.rootFolderId,
-            syncFileId: prev && prev.email === account.email ? prev.syncFileId : account.syncFileId,
-            driveConnected: keepDrive || Boolean(account.driveConnected),
+            rootFolderId: remembered?.rootFolderId || account.rootFolderId,
+            syncFileId: remembered?.syncFileId || account.syncFileId,
+            driveConnected: hasRememberedDrive,
           },
           lastError: undefined,
-          status: !s.sync.isOnline ? 'offline' : keepDrive ? 'synced' : 'local_only',
+          status: !s.sync.isOnline ? 'offline' : hasRememberedDrive ? 'synced' : 'local_only',
         },
       }));
       // Auto-fill display name from Google profile if still default
@@ -261,15 +265,28 @@ export const useAppStore = create<AppStore>((set, get) => {
         get().updateSettings({ userName: account.name.split(' ')[0] });
       }
       await saveSyncMeta(get().sync);
+      // Note: Do not hit Drive with a login-only token immediately; Drive stays marked
+      // permanently linked (`DRIVE ✓`) for this email, and tapping Sync Now refreshes cleanly if needed!
     },
 
     connectGoogleAccount: async (account) => {
+      const emailKey = account.email.trim().toLowerCase();
+      const cid = get().sync.googleClientIdWeb || '';
       const connectedAccount: GoogleAccountInfo = { ...account, driveConnected: true };
       set((s) => ({
         sync: {
           ...s.sync,
           authCompleted: true,
           account: connectedAccount,
+          savedDriveLinks: {
+            ...(s.sync.savedDriveLinks || {}),
+            [emailKey]: {
+              clientId: cid,
+              rootFolderId: account.rootFolderId,
+              syncFileId: account.syncFileId,
+              lastSyncedAt: s.sync.lastSyncedAt,
+            },
+          },
           status: s.sync.isOnline ? 'syncing' : 'offline',
           lastError: undefined,
         },
@@ -284,6 +301,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     switchGoogleAccount: async () => {
+      // IMPORTANT: Keep `savedDriveLinks` intact so logging back into the SAME email
+      // automatically restores its Drive connection without re-entering Client ID!
       set((s) => ({
         vaultUnlocked: false,
         activeTab: 'today',
@@ -296,7 +315,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         },
       }));
       await saveSyncMeta(get().sync);
-      get().showToast('Logged out. Sign in with any Google account or Guest.');
+      get().showToast('Logged out. Your Drive link stays remembered for this Google ID.');
     },
 
     logout: async () => {
@@ -304,18 +323,24 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     disconnectGoogleAccount: async () => {
-      set((s) => ({
-        sync: {
-          ...s.sync,
-          account: s.sync.account
-            ? { ...s.sync.account, driveConnected: false, syncFileId: undefined, rootFolderId: undefined }
-            : undefined,
-          status: s.sync.isOnline ? 'local_only' : 'offline',
-          lastError: undefined,
-        },
-      }));
+      const currentEmail = get().sync.account?.email?.trim().toLowerCase();
+      set((s) => {
+        const nextLinks = { ...(s.sync.savedDriveLinks || {}) };
+        if (currentEmail) delete nextLinks[currentEmail];
+        return {
+          sync: {
+            ...s.sync,
+            savedDriveLinks: nextLinks,
+            account: s.sync.account
+              ? { ...s.sync.account, driveConnected: false, syncFileId: undefined, rootFolderId: undefined }
+              : undefined,
+            status: s.sync.isOnline ? 'local_only' : 'offline',
+            lastError: undefined,
+          },
+        };
+      });
       await saveSyncMeta(get().sync);
-      get().showToast('Google Drive disconnected. Your Google login & local data stay safe.');
+      get().showToast('Google Drive unlinked. Your Google login & local data stay safe.');
     },
 
     syncNow: async () => {
@@ -359,12 +384,23 @@ export const useAppStore = create<AppStore>((set, get) => {
         );
 
         const nowIso = new Date().toISOString();
+        const emailKey = sync.account.email.trim().toLowerCase();
+        const prevLinks = get().sync.savedDriveLinks || {};
         const updatedSync: SyncState = {
           ...get().sync,
           status: 'synced',
           lastSyncedAt: nowIso,
           lastError: undefined,
           pendingChanges: 0,
+          savedDriveLinks: {
+            ...prevLinks,
+            [emailKey]: {
+              clientId: prevLinks[emailKey]?.clientId || get().sync.googleClientIdWeb || '',
+              rootFolderId: uploadRes.rootFolderId,
+              syncFileId: uploadRes.syncFileId,
+              lastSyncedAt: nowIso,
+            },
+          },
           account: {
             ...sync.account,
             rootFolderId: uploadRes.rootFolderId,

@@ -66,6 +66,8 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
         clientId: cid,
         scopes: purpose === 'login' ? ['openid', 'profile', 'email'] : GOOGLE_DRIVE_SCOPES,
         proxyRedirectUri: redirectUri,
+        // Skip redundant account chooser list when already signed in & connecting Drive!
+        loginHint: purpose === 'drive' ? sync.account?.email : undefined,
       });
       if (res.cancelled) return;
       if (!res.ok || !res.accessToken) {

@@ -182,6 +182,13 @@ export interface GoogleAccountInfo {
 
 export type SyncStatus = 'offline' | 'local_only' | 'syncing' | 'synced' | 'error';
 
+export interface SavedDriveLink {
+  clientId: string;
+  rootFolderId?: string;
+  syncFileId?: string;
+  lastSyncedAt?: string;
+}
+
 export interface SyncState {
   status: SyncStatus;
   lastSyncedAt?: string;
@@ -193,6 +200,7 @@ export interface SyncState {
   googleClientIdIos?: string;
   googleClientIdWeb?: string;
   googleClientIdAndroid?: string;
+  savedDriveLinks?: Record<string, SavedDriveLink>; // Remembers Drive link per Google email across logouts!
   account?: GoogleAccountInfo;
 }
 
