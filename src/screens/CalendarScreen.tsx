@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardSafe } from '../components/Motion';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
@@ -38,7 +39,7 @@ const EVENT_TYPES: CalendarEventType[] = [
   'other',
 ];
 
-export function CalendarScreen({ theme }: { theme: AppTheme }) {
+export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const addCalendarEvent = useAppStore((s) => s.addCalendarEvent);
@@ -149,32 +150,22 @@ export function CalendarScreen({ theme }: { theme: AppTheme }) {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: theme.text }]}>Live Calendar</Text>
-            <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Classes, exams, holidays &amp; custom academic schedule
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <TouchableOpacity
-              onPress={() => setImportOpen(true)}
-              style={[styles.iconBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            >
-              <Ionicons name="cloud-download-outline" size={18} color={theme.primary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setEvDate(selectedDate);
-                setAddOpen(true);
-              }}
-              style={[styles.addBtn, { backgroundColor: theme.primary }]}
-            >
-              <Ionicons name="add" size={19} color="#FFF" />
-              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Event</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <ScreenHeader
+          theme={theme}
+          title="Calendar"
+          subtitle="Classes, exams, holidays & academic events"
+          secondaryAction={{ icon: 'cloud-download-outline', onPress: () => setImportOpen(true), variant: 'surface' }}
+          action={{
+            label: 'Event',
+            icon: 'add',
+            onPress: () => {
+              setEvDate(selectedDate);
+              setAddOpen(true);
+            },
+          }}
+          onOpenProfile={onOpenDrawer}
+          avatarLetter={data.settings.userName}
+        />
 
         <View style={isTablet ? styles.tabletRow : undefined}>
           {/* Month Grid */}

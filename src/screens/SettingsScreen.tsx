@@ -12,6 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, LabeledInput, PrimaryButton } from '../components/UI';
 import { fetchGoogleUserProfile, GOOGLE_DRIVE_SCOPES } from '../services/googleDrive';
 import { sendInstantTestNotification } from '../services/notifications';
@@ -29,7 +30,7 @@ const GOOGLE_DISCOVERY = {
   revocationEndpoint: 'https://oauth2.googleapis.com/revoke',
 };
 
-export function SettingsScreen({ theme }: { theme: AppTheme }) {
+export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: () => void }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const sync = useAppStore((s) => s.sync);
@@ -38,7 +39,7 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
   const setRedirectUriOverride = useAppStore((s) => s.setRedirectUriOverride);
   const signInWithGoogleAccount = useAppStore((s) => s.signInWithGoogleAccount);
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
-  const switchGoogleAccount = useAppStore((s) => s.switchGoogleAccount);
+  const logout = useAppStore((s) => s.logout);
   const disconnectGoogleAccount = useAppStore((s) => s.disconnectGoogleAccount);
   const syncNow = useAppStore((s) => s.syncNow);
   const exportFullJson = useAppStore((s) => s.exportFullJson);
@@ -121,10 +122,12 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
 
   return (
     <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-      <Text style={[styles.title, { color: theme.text }]}>Settings &amp; Google Drive</Text>
-      <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 12 }]}>
-        BYOD Google Drive sync, profile, alerts &amp; backup tools
-      </Text>
+      <ScreenHeader
+        theme={theme}
+        title="Settings & Drive"
+        subtitle="Account, 5TB Google Drive sync & backups"
+        action={onBack ? { label: 'Done', icon: 'checkmark', onPress: onBack, variant: 'surface' } : undefined}
+      />
 
       {/* Google Drive BYOD Card */}
       <Card theme={theme} style={{ marginBottom: 10 }}>
@@ -204,16 +207,16 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
 
             <PrimaryButton
               theme={theme}
-              label="Switch Google Account"
-              icon="swap-horizontal-outline"
-              variant="secondary"
+              label="Log Out / Switch Google Account"
+              icon="log-out-outline"
+              variant="danger"
               onPress={() =>
                 Alert.alert(
-                  'Switch Google Account?',
-                  'Your local notes & timetable stay safe on this device. You can sign in with a different Google ID anytime.',
+                  'Log Out?',
+                  'Your local notes & timetable stay safe on this device. You can sign in with any Google account or Guest anytime.',
                   [
                     { text: 'Cancel', style: 'cancel' },
-                    { text: 'Switch Account', onPress: () => switchGoogleAccount() },
+                    { text: 'Log Out', style: 'destructive', onPress: () => logout() },
                   ]
                 )
               }
@@ -221,8 +224,14 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
           </>
         ) : (
           <>
+            <View style={{ backgroundColor: theme.warningSoft, padding: 10, borderRadius: 12, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="person-outline" size={18} color={theme.warning} />
+              <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', color: theme.warning }}>
+                Currently in Guest Mode (Local-Only)
+              </Text>
+            </View>
             <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 8, lineHeight: 17 }}>
-              Zero server cost! Uses least-privilege <Text style={{ fontWeight: '800' }}>drive.file</Text> scope so ScholarDrive only sees <Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>.
+              First sign in with Google, then link your 5TB Drive (<Text style={{ fontWeight: '800' }}>drive.file</Text> scope — only sees <Text style={{ fontWeight: '800' }}>MyDrive/ScholarDrive/</Text>).
             </Text>
             <LabeledInput
               theme={theme}
@@ -255,25 +264,32 @@ export function SettingsScreen({ theme }: { theme: AppTheme }) {
                 }}
               />
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
               <PrimaryButton
                 theme={theme}
-                label="Continue with Google"
+                label="Sign in with Google"
                 icon="logo-google"
-                variant="secondary"
                 onPress={() => startOAuth('login')}
                 disabled={!request && !!activeClientId}
                 style={{ flex: 1 }}
               />
-              <PrimaryButton
-                theme={theme}
-                label="Connect Drive"
-                icon="cloud-upload-outline"
-                onPress={() => startOAuth('drive')}
-                disabled={!request && !!activeClientId}
-                style={{ flex: 1 }}
-              />
             </View>
+            <PrimaryButton
+              theme={theme}
+              label="Log Out of Guest Mode"
+              icon="log-out-outline"
+              variant="secondary"
+              onPress={() =>
+                Alert.alert(
+                  'Exit Guest Mode?',
+                  'Return to the Sign-In screen? Your local data stays safe on this device.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Log Out', style: 'destructive', onPress: () => logout() },
+                  ]
+                )
+              }
+            />
           </>
         )}
       </Card>

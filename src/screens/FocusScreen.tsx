@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedProgressBar, KeyboardSafe, PulseDot } from '../components/Motion';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import { cancelNotification, scheduleTimerNotification } from '../services/notifications';
 import { ALARM_SOUND_META, playAlarmSound, stopAlarmSound } from '../services/sounds';
@@ -28,7 +29,7 @@ const PRESETS = [
   { label: '5m Break', mins: 5, mode: 'break' as const },
 ];
 
-export function FocusScreen({ theme }: { theme: AppTheme }) {
+export function FocusScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const logTimerSession = useAppStore((s) => s.logTimerSession);
@@ -148,20 +149,14 @@ export function FocusScreen({ theme }: { theme: AppTheme }) {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: theme.text }]}>Timer &amp; Reminders</Text>
-            <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Subject study timer, alarm sounds &amp; daily biometric alerts
-            </Text>
-          </View>
-          {tab === 'reminders' ? (
-            <TouchableOpacity onPress={() => setRemOpen(true)} style={[styles.addBtn, { backgroundColor: theme.primary }]}>
-              <Ionicons name="add" size={19} color="#FFF" />
-              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Alert</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        <ScreenHeader
+          theme={theme}
+          title="Timer & Alerts"
+          subtitle="Study timer, alarms & biometric reminders"
+          action={tab === 'reminders' ? { label: 'Alert', icon: 'add', onPress: () => setRemOpen(true) } : undefined}
+          onOpenProfile={onOpenDrawer}
+          avatarLetter={data.settings.userName}
+        />
 
         <View style={{ flexDirection: 'row', marginBottom: 10 }}>
           <Chip theme={theme} label="Study Timer" selected={tab === 'timer'} onPress={() => setTab('timer')} />

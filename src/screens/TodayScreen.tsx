@@ -3,6 +3,7 @@ import * as Haptics from 'expo-haptics';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
@@ -23,10 +24,12 @@ export function TodayScreen({
   theme,
   onOpenSearch,
   onOpenCapture,
+  onOpenDrawer,
 }: {
   theme: AppTheme;
   onOpenSearch: () => void;
   onOpenCapture: () => void;
+  onOpenDrawer: () => void;
 }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
@@ -158,34 +161,16 @@ export function TodayScreen({
 
   return (
     <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-      {/* Top Greeting Header */}
-      <View style={styles.topRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.greet, { color: theme.textMuted }]}>
-            {greetingForNow()} • {DAY_FULL[dayOfWeek]}
-          </Text>
-          <Text style={[styles.name, { color: theme.text }]}>
-            {data.settings.userName || 'Scholar'}
-          </Text>
-          <Text style={[styles.inst, { color: theme.primary }]}>
-            {data.settings.institutionLabel}
-          </Text>
-        </View>
-        <View style={styles.iconActions}>
-          <TouchableOpacity
-            onPress={onOpenSearch}
-            style={[styles.circleBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-          >
-            <Ionicons name="search" size={19} color={theme.text} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={onOpenCapture}
-            style={[styles.circleBtn, { backgroundColor: theme.primary, borderColor: theme.primary }]}
-          >
-            <Ionicons name="add" size={22} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
-      </View>
+      {/* Top Consistent Header */}
+      <ScreenHeader
+        theme={theme}
+        title={data.settings.userName || 'Scholar'}
+        subtitle={`${greetingForNow()} • ${DAY_FULL[dayOfWeek]}`}
+        secondaryAction={{ icon: 'search', onPress: onOpenSearch, variant: 'surface' }}
+        action={{ icon: 'add', onPress: onOpenCapture, variant: 'primary' }}
+        onOpenProfile={onOpenDrawer}
+        avatarLetter={data.settings.userName || 'S'}
+      />
 
       {/* Mentor Card */}
       {data.settings.mentorEnabled ? (

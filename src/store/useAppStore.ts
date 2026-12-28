@@ -61,6 +61,7 @@ interface AppStore {
   signInWithGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
   connectGoogleAccount: (account: GoogleAccountInfo) => Promise<void>;
   switchGoogleAccount: () => Promise<void>;
+  logout: () => Promise<void>;
   disconnectGoogleAccount: () => Promise<void>;
   syncNow: (reason?: string) => Promise<{ ok: boolean; message: string }>;
 
@@ -284,6 +285,8 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     switchGoogleAccount: async () => {
       set((s) => ({
+        vaultUnlocked: false,
+        activeTab: 'today',
         sync: {
           ...s.sync,
           authCompleted: false,
@@ -293,6 +296,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         },
       }));
       await saveSyncMeta(get().sync);
+      get().showToast('Logged out. Sign in with any Google account or Guest.');
+    },
+
+    logout: async () => {
+      await get().switchGoogleAccount();
     },
 
     disconnectGoogleAccount: async () => {

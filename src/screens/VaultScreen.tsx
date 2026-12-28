@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardSafe, PulseDot } from '../components/Motion';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import {
   authenticateWithBiometrics,
@@ -37,7 +38,7 @@ import { AttachmentMeta, VaultDoc, VoiceBookmark } from '../types/models';
 import { formatDuration, formatRelativeTime } from '../utils/date';
 import { createId, formatBytes } from '../utils/id';
 
-export function VaultScreen({ theme }: { theme: AppTheme }) {
+export function VaultScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const vaultUnlocked = useAppStore((s) => s.vaultUnlocked);
@@ -365,25 +366,20 @@ export function VaultScreen({ theme }: { theme: AppTheme }) {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: theme.text }]}>Notes, Voice &amp; Vault</Text>
-            <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Attachments, lecture bookmarks &amp; AES-256 personal IDs
-            </Text>
-          </View>
-          {section === 'notes' ? (
-            <TouchableOpacity onPress={() => setNoteOpen(true)} style={[styles.addBtn, { backgroundColor: theme.primary }]}>
-              <Ionicons name="add" size={19} color="#FFF" />
-              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Note</Text>
-            </TouchableOpacity>
-          ) : section === 'vault' && vaultUnlocked ? (
-            <TouchableOpacity onPress={() => setDocOpen(true)} style={[styles.addBtn, { backgroundColor: theme.primary }]}>
-              <Ionicons name="lock-closed" size={15} color="#FFF" />
-              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Add ID</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        <ScreenHeader
+          theme={theme}
+          title="Vault & Notes"
+          subtitle="Notes, voice bookmarks & AES-256 IDs"
+          action={
+            section === 'notes'
+              ? { label: 'Note', icon: 'add', onPress: () => setNoteOpen(true) }
+              : section === 'vault' && vaultUnlocked
+                ? { label: 'Add ID', icon: 'lock-closed', onPress: () => setDocOpen(true) }
+                : undefined
+          }
+          onOpenProfile={onOpenDrawer}
+          avatarLetter={data.settings.userName}
+        />
 
         <View style={{ flexDirection: 'row', marginBottom: 10 }}>
           <Chip theme={theme} label={`Notes (${data.notes.length})`} selected={section === 'notes'} onPress={() => setSection('notes')} />

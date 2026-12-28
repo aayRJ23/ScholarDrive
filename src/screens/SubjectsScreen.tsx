@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedProgressBar, KeyboardSafe } from '../components/Motion';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, Chip, EmptyState, LabeledInput, PrimaryButton } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, SUBJECT_COLORS, useLayout } from '../theme/theme';
@@ -19,7 +20,7 @@ import { computeAttendanceStats } from '../utils/attendance';
 import { createId } from '../utils/id';
 import { DAY_SHORT, formatTime12h, isValidTime, toDateKey } from '../utils/date';
 
-export function SubjectsScreen({ theme }: { theme: AppTheme }) {
+export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpenDrawer?: () => void }) {
   const { isTablet } = useLayout();
   const data = useAppStore((s) => s.data);
   const addSubject = useAppStore((s) => s.addSubject);
@@ -136,18 +137,14 @@ export function SubjectsScreen({ theme }: { theme: AppTheme }) {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: theme.text }]}>Subjects &amp; Timetable</Text>
-            <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Course profiles, weekly slots &amp; smart attendance
-            </Text>
-          </View>
-          <TouchableOpacity onPress={openAdd} style={[styles.addBtn, { backgroundColor: theme.primary }]}>
-            <Ionicons name="add" size={20} color="#FFF" />
-            <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Add</Text>
-          </TouchableOpacity>
-        </View>
+        <ScreenHeader
+          theme={theme}
+          title="Subjects"
+          subtitle="Course profiles, timetable & attendance"
+          action={{ label: 'Add', icon: 'add', onPress: openAdd }}
+          onOpenProfile={onOpenDrawer}
+          avatarLetter={data.settings.userName}
+        />
 
         <View style={{ flexDirection: 'row', marginBottom: 10 }}>
           <Chip theme={theme} label="Subject Profiles" selected={view === 'profiles'} onPress={() => setView('profiles')} />
