@@ -52,6 +52,8 @@ export function MentorChatModal({
     },
   ]);
   const [input, setInput] = useState('');
+  const envGeminiKey = (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+  const activeGeminiKey = (data.settings.geminiApiKey || envGeminiKey).trim();
   const [thinking, setThinking] = useState(false);
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(data.settings.geminiApiKey || '');
@@ -73,12 +75,12 @@ export function MentorChatModal({
     setThinking(true);
 
     // Subtle natural thinking beat so response feels crisp & conversational
-    await new Promise((r) => setTimeout(r, data.settings.geminiApiKey ? 50 : 280));
+    await new Promise((r) => setTimeout(r, activeGeminiKey ? 50 : 280));
     const reply = await askMentor({
       data,
       question: q,
       isOnline: sync.isOnline,
-      geminiApiKey: data.settings.geminiApiKey,
+      geminiApiKey: activeGeminiKey,
     });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setMessages((prev) => [
@@ -115,9 +117,9 @@ export function MentorChatModal({
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={styles.heroTitle}>AI Academic Mentor</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 }}>
-                <PulseDot color={data.settings.geminiApiKey && sync.isOnline ? '#34D399' : '#38BDF8'} size={6} />
+                <PulseDot color={activeGeminiKey && sync.isOnline ? '#34D399' : '#38BDF8'} size={6} />
                 <Text numberOfLines={1} style={styles.heroSub}>
-                  {data.settings.geminiApiKey && sync.isOnline
+                  {activeGeminiKey && sync.isOnline
                     ? 'Gemini Live + Your ScholarDrive Data'
                     : 'Smart Offline Engine (Zero Cost)'}
                 </Text>

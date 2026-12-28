@@ -15,12 +15,23 @@ on:
 jobs:
   build-ios-ipa:
     name: Build ScholarDrive-unsigned.ipa
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Select Newest Installed Xcode (Requires Swift 6.2+ for Expo SDK 58)
+        run: |
+          ls -d /Applications/Xcode*.app
+          LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_17*.app /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4

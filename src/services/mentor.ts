@@ -359,22 +359,37 @@ export async function askMentor({
       `Ground every number strictly in this live user data:\n${JSON.stringify(compactContext)}\n\n` +
       `User question: ${question}`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-        }),
-      }
+    const configuredModel = (process.env.EXPO_PUBLIC_GEMINI_MODEL || '').trim();
+    const modelsToTry = Array.from(
+      new Set([configuredModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean))
     );
 
-    if (!res.ok) throw new Error(`Gemini error ${res.status}`);
-    const json = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-    };
-    const reply = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    let reply: string | undefined;
+    for (const model of modelsToTry) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+            }),
+          }
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (candidate) {
+          reply = candidate;
+          break;
+        }
+      } catch {
+        continue;
+      }
+    }
     if (!reply) throw new Error('Empty AI reply');
     return { text: reply, source: 'gemini' };
   } catch {
