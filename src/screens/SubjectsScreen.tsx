@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import {
   Alert,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,7 +28,16 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
   const updateSubject = useAppStore((s) => s.updateSubject);
   const deleteSubject = useAppStore((s) => s.deleteSubject);
   const markAttendance = useAppStore((s) => s.markAttendance);
+  const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    const res = await syncNow('manual');
+    setRefreshing(false);
+    if (!res.ok) showToast(res.message);
+  };
 
   const [view, setView] = useState<'profiles' | 'timetable'>('profiles');
   const [modalOpen, setModalOpen] = useState(false);
@@ -141,6 +151,9 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+        }
         contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
       >
         <ScreenHeader
@@ -285,6 +298,16 @@ export function SubjectsScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                         </Text>
                       ) : null}
                     </View>
+                    {s.dailyStudyTargetMins > 0 ? (
+                      <View style={{ marginTop: 5 }}>
+                        <AnimatedProgressBar
+                          progress={Math.min(1, studyMinsToday / s.dailyStudyTargetMins)}
+                          trackColor={theme.surfaceAlt}
+                          fillColor={studyMinsToday >= s.dailyStudyTargetMins ? theme.success : s.color}
+                          height={5}
+                        />
+                      </View>
+                    ) : null}
                     {s.syllabusNote ? (
                       <Text numberOfLines={2} style={{ fontSize: 11, color: theme.textMuted, marginTop: 4 }}>
                         {s.syllabusNote}

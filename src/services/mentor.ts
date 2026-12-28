@@ -158,12 +158,12 @@ export function answerWithOfflineMentor(data: PersistedData, question: string): 
   const todayKey = toDateKey();
   const dow = getDayOfWeek(todayKey);
 
-  // 1. Attendance / Skip Calculator
-  if (q.includes('skip') || q.includes('attend') || q.includes('bunk') || q.includes('75')) {
+  // 1. Attendance Audit
+  if (q.includes('attend') || q.includes('75') || q.includes('percentage') || q.includes('classes')) {
     const graded = data.subjects.filter((s) => s.credits > 0);
     if (graded.length === 0) {
       return {
-        text: 'No credit courses added yet! Add your subjects in the Subjects tab and log Present/Absent — I’ll calculate exact safe skips & danger thresholds automatically.',
+        text: 'No credit courses added yet! Add your subjects in the Subjects tab and log Present/Absent — I’ll track your target progress & recovery count automatically.',
         action: { label: 'Go to Subjects', target: 'subjects' },
       };
     }

@@ -6,8 +6,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   Image,
+  Linking,
   StyleSheet,
   Text,
   View,
@@ -71,6 +73,7 @@ function MainShell() {
   const [showSplash, setShowSplash] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureSeed, setCaptureSeed] = useState<{ title?: string; body?: string } | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mentorOpen, setMentorOpen] = useState(false);
   const [mentorSeedQ, setMentorSeedQ] = useState<string | undefined>(undefined);
@@ -92,11 +95,52 @@ function MainShell() {
     hydrate();
     initNotifications().catch(() => {});
 
-    const unsub = NetInfo.addEventListener((state) => {
+    const unsubNet = NetInfo.addEventListener((state) => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
       setOnline(online);
     });
-    return () => unsub();
+
+    // Feature #2 + #5: Foreground Drive auto-fetch AND automatic Vault lock when backgrounded!
+    let lastState = AppState.currentState;
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        useAppStore.getState().setVaultUnlocked(false);
+      } else if (nextState === 'active' && lastState !== 'active') {
+        const st = useAppStore.getState();
+        const tokenValid =
+          !st.sync.account?.expiresAt || st.sync.account.expiresAt > Date.now() + 30_000;
+        if (st.sync.account?.driveConnected && st.sync.isOnline && tokenValid) {
+          st.syncNow('fetch').catch(() => {});
+        }
+      }
+      lastState = nextState;
+    });
+
+    // Feature #6: Deep-link Share Receiver (`scholardrive://share?title=...&text=...&url=...`)
+    const handleIncomingUrl = (rawUrl: string | null | undefined) => {
+      if (!rawUrl || !rawUrl.toLowerCase().includes('share')) return;
+      try {
+        const parsed = new URL(rawUrl);
+        const title = parsed.searchParams.get('title') || '';
+        const text = parsed.searchParams.get('text') || '';
+        const urlParam = parsed.searchParams.get('url') || '';
+        const body = [text, urlParam].filter(Boolean).join('\n');
+        if (title || body) {
+          setCaptureSeed({ title: title || body.slice(0, 60), body });
+          setCaptureOpen(true);
+        }
+      } catch {
+        // ignore malformed deep links
+      }
+    };
+    Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
+    const subLink = Linking.addEventListener('url', (ev) => handleIncomingUrl(ev.url));
+
+    return () => {
+      unsubNet();
+      subAppState.remove();
+      subLink.remove();
+    };
   }, [hydrate, setOnline]);
 
   useEffect(() => {
@@ -324,7 +368,16 @@ function MainShell() {
             }}
           />
           <GlobalSearchModal visible={searchOpen} theme={theme} onClose={() => setSearchOpen(false)} />
-          <QuickCaptureModal visible={captureOpen} theme={theme} onClose={() => setCaptureOpen(false)} />
+          <QuickCaptureModal
+            visible={captureOpen}
+            theme={theme}
+            initialTitle={captureSeed?.title}
+            initialBody={captureSeed?.body}
+            onClose={() => {
+              setCaptureOpen(false);
+              setCaptureSeed(undefined);
+            }}
+          />
         </SafeAreaView>
       )}
 

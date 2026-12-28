@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -13,16 +15,21 @@ import { useAppStore } from '../store/useAppStore';
 import { AppTheme } from '../theme/theme';
 import { Priority } from '../types/models';
 import { getDayOfWeek, nowMinutes, timeToMinutes, toDateKey } from '../utils/date';
-import { Chip, LabeledInput, PrimaryButton } from './UI';
+import { parseQuickInput } from '../utils/smartParse';
+import { Badge, Chip, LabeledInput, PrimaryButton } from './UI';
 
 export function QuickCaptureModal({
   visible,
   theme,
   onClose,
+  initialTitle,
+  initialBody,
 }: {
   visible: boolean;
   theme: AppTheme;
   onClose: () => void;
+  initialTitle?: string;
+  initialBody?: string;
 }) {
   const subjects = useAppStore((s) => s.data.subjects);
   const addHomework = useAppStore((s) => s.addHomework);
@@ -45,6 +52,7 @@ export function QuickCaptureModal({
     return undefined;
   }, [subjects]);
 
+  const [smartLine, setSmartLine] = useState('');
   const [mode, setMode] = useState<'hw' | 'note' | 'reminder' | 'event'>('hw');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -53,7 +61,35 @@ export function QuickCaptureModal({
   const [priority, setPriority] = useState<Priority>('medium');
   const [subjectId, setSubjectId] = useState<string | undefined>(runningSubjectId);
 
+  // Pre-fill incoming shared text/URL (Feature #6)
+  useEffect(() => {
+    if (visible && (initialTitle || initialBody)) {
+      setMode('note');
+      setTitle(initialTitle || '');
+      setBody(initialBody || '');
+    }
+  }, [visible, initialTitle, initialBody]);
+
+  // Live 1-line smart NLP-lite parse (Feature #7)
+  const parsed = useMemo(() => {
+    if (!smartLine.trim()) return null;
+    return parseQuickInput(smartLine, subjects);
+  }, [smartLine, subjects]);
+
+  const applyParsed = () => {
+    if (!parsed) return;
+    setMode(parsed.mode);
+    setTitle(parsed.title);
+    setDate(parsed.date);
+    if (parsed.time) setTime(parsed.time);
+    setPriority(parsed.priority);
+    if (parsed.subjectId) setSubjectId(parsed.subjectId);
+    setSmartLine('');
+    showToast('Smart fields auto-filled!');
+  };
+
   const resetAndClose = () => {
+    setSmartLine('');
     setTitle('');
     setBody('');
     onClose();
@@ -132,6 +168,67 @@ export function QuickCaptureModal({
             </View>
           ) : null}
 
+          {/* Feature #7: 1-Line Smart Quick-Add Parser */}
+          <View style={[styles.smartBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+              <Ionicons name="sparkles" size={14} color={theme.primary} />
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                SMART 1-LINE QUICK-ADD
+              </Text>
+              <View style={{ flex: 1 }} />
+              <TouchableOpacity
+                onPress={async () => {
+                  const clip = await Clipboard.getStringAsync();
+                  if (clip) {
+                    setSmartLine(clip.trim().slice(0, 200));
+                    showToast('Pasted from clipboard!');
+                  } else {
+                    showToast('Clipboard is empty.');
+                  }
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.accent }}>Paste</Text>
+              </TouchableOpacity>
+            </View>
+            <LabeledInput
+              theme={theme}
+              label=""
+              value={smartLine}
+              onChangeText={setSmartLine}
+              placeholder='Try: "Algo exam friday 9:30am urgent"'
+            />
+            {parsed ? (
+              <View style={{ marginTop: 2 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                  <Badge label={parsed.mode.toUpperCase()} bg={theme.primarySoft} fg={theme.primary} />
+                  <Badge label={parsed.date} bg={theme.surface} fg={theme.text} />
+                  {parsed.time ? <Badge label={parsed.time} bg={theme.surface} fg={theme.text} /> : null}
+                  {parsed.priority !== 'medium' ? (
+                    <Badge
+                      label={parsed.priority.toUpperCase()}
+                      bg={parsed.priority === 'urgent' ? theme.dangerSoft : theme.warningSoft}
+                      fg={parsed.priority === 'urgent' ? theme.danger : theme.warning}
+                    />
+                  ) : null}
+                  {parsed.subjectId ? (
+                    <Badge
+                      label={subjects.find((s) => s.id === parsed.subjectId)?.code || 'SUB'}
+                      bg={theme.successSoft}
+                      fg={theme.success}
+                    />
+                  ) : null}
+                </View>
+                <PrimaryButton
+                  theme={theme}
+                  label={`Fill "${parsed.title.slice(0, 24)}${parsed.title.length > 24 ? '…' : ''}"`}
+                  icon="flash"
+                  variant="secondary"
+                  onPress={applyParsed}
+                />
+              </View>
+            ) : null}
+          </View>
+
           <View style={styles.rowWrap}>
             <Chip theme={theme} label="Homework / Task" selected={mode === 'hw'} onPress={() => setMode('hw')} />
             <Chip theme={theme} label="Quick Note" selected={mode === 'note'} onPress={() => setMode('note')} />
@@ -178,7 +275,68 @@ export function QuickCaptureModal({
           {mode === 'hw' ? (
             <>
               <Text style={[styles.subLbl, { color: theme.textSecondary }]}>Priority</Text>
-              <View style={styles.rowWrap}>
+              {/* Feature #7: 1-Line Smart Quick-Add Parser */}
+          <View style={[styles.smartBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+              <Ionicons name="sparkles" size={14} color={theme.primary} />
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                SMART 1-LINE QUICK-ADD
+              </Text>
+              <View style={{ flex: 1 }} />
+              <TouchableOpacity
+                onPress={async () => {
+                  const clip = await Clipboard.getStringAsync();
+                  if (clip) {
+                    setSmartLine(clip.trim().slice(0, 200));
+                    showToast('Pasted from clipboard!');
+                  } else {
+                    showToast('Clipboard is empty.');
+                  }
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.accent }}>Paste</Text>
+              </TouchableOpacity>
+            </View>
+            <LabeledInput
+              theme={theme}
+              label=""
+              value={smartLine}
+              onChangeText={setSmartLine}
+              placeholder='Try: "Algo exam friday 9:30am urgent"'
+            />
+            {parsed ? (
+              <View style={{ marginTop: 2 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                  <Badge label={parsed.mode.toUpperCase()} bg={theme.primarySoft} fg={theme.primary} />
+                  <Badge label={parsed.date} bg={theme.surface} fg={theme.text} />
+                  {parsed.time ? <Badge label={parsed.time} bg={theme.surface} fg={theme.text} /> : null}
+                  {parsed.priority !== 'medium' ? (
+                    <Badge
+                      label={parsed.priority.toUpperCase()}
+                      bg={parsed.priority === 'urgent' ? theme.dangerSoft : theme.warningSoft}
+                      fg={parsed.priority === 'urgent' ? theme.danger : theme.warning}
+                    />
+                  ) : null}
+                  {parsed.subjectId ? (
+                    <Badge
+                      label={subjects.find((s) => s.id === parsed.subjectId)?.code || 'SUB'}
+                      bg={theme.successSoft}
+                      fg={theme.success}
+                    />
+                  ) : null}
+                </View>
+                <PrimaryButton
+                  theme={theme}
+                  label={`Fill "${parsed.title.slice(0, 24)}${parsed.title.length > 24 ? '…' : ''}"`}
+                  icon="flash"
+                  variant="secondary"
+                  onPress={applyParsed}
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.rowWrap}>
                 {(['low', 'medium', 'high', 'urgent'] as Priority[]).map((p) => (
                   <Chip
                     key={p}
@@ -194,6 +352,67 @@ export function QuickCaptureModal({
           ) : null}
 
           <Text style={[styles.subLbl, { color: theme.textSecondary }]}>Link Subject (optional)</Text>
+          {/* Feature #7: 1-Line Smart Quick-Add Parser */}
+          <View style={[styles.smartBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+              <Ionicons name="sparkles" size={14} color={theme.primary} />
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                SMART 1-LINE QUICK-ADD
+              </Text>
+              <View style={{ flex: 1 }} />
+              <TouchableOpacity
+                onPress={async () => {
+                  const clip = await Clipboard.getStringAsync();
+                  if (clip) {
+                    setSmartLine(clip.trim().slice(0, 200));
+                    showToast('Pasted from clipboard!');
+                  } else {
+                    showToast('Clipboard is empty.');
+                  }
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.accent }}>Paste</Text>
+              </TouchableOpacity>
+            </View>
+            <LabeledInput
+              theme={theme}
+              label=""
+              value={smartLine}
+              onChangeText={setSmartLine}
+              placeholder='Try: "Algo exam friday 9:30am urgent"'
+            />
+            {parsed ? (
+              <View style={{ marginTop: 2 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                  <Badge label={parsed.mode.toUpperCase()} bg={theme.primarySoft} fg={theme.primary} />
+                  <Badge label={parsed.date} bg={theme.surface} fg={theme.text} />
+                  {parsed.time ? <Badge label={parsed.time} bg={theme.surface} fg={theme.text} /> : null}
+                  {parsed.priority !== 'medium' ? (
+                    <Badge
+                      label={parsed.priority.toUpperCase()}
+                      bg={parsed.priority === 'urgent' ? theme.dangerSoft : theme.warningSoft}
+                      fg={parsed.priority === 'urgent' ? theme.danger : theme.warning}
+                    />
+                  ) : null}
+                  {parsed.subjectId ? (
+                    <Badge
+                      label={subjects.find((s) => s.id === parsed.subjectId)?.code || 'SUB'}
+                      bg={theme.successSoft}
+                      fg={theme.success}
+                    />
+                  ) : null}
+                </View>
+                <PrimaryButton
+                  theme={theme}
+                  label={`Fill "${parsed.title.slice(0, 24)}${parsed.title.length > 24 ? '…' : ''}"`}
+                  icon="flash"
+                  variant="secondary"
+                  onPress={applyParsed}
+                />
+              </View>
+            ) : null}
+          </View>
+
           <View style={styles.rowWrap}>
             <Chip theme={theme} label="General" selected={!subjectId} onPress={() => setSubjectId(undefined)} />
             {subjects.map((s) => (
@@ -227,6 +446,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 19, fontWeight: '800' },
   ctxBanner: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, marginBottom: 10 },
+  smartBox: { borderRadius: 13, borderWidth: 1, padding: 10, marginBottom: 10 },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 },
   twoCol: { flexDirection: 'row', gap: 10 },
   subLbl: { fontSize: 12, fontWeight: '700', marginBottom: 6, marginTop: 2 },

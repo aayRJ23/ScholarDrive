@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import {
   createAudioPlayer,
@@ -16,6 +17,7 @@ import {
   Alert,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -30,9 +32,12 @@ import {
   authenticateWithBiometrics,
   decryptVaultText,
   encryptVaultText,
+  exportVaultRecoveryKey,
+  importVaultRecoveryKey,
   saveVaultPin,
   verifyVaultPin,
 } from '../services/encryption';
+import { downloadBinaryFileFromDrive, uploadBinaryFileToDrive } from '../services/googleDrive';
 import { useAppStore } from '../store/useAppStore';
 import { AppTheme, useLayout } from '../theme/theme';
 import { AttachmentMeta, VaultDoc, VoiceBookmark } from '../types/models';
@@ -57,12 +62,29 @@ export function VaultScreen({
   const updateNote = useAppStore((s) => s.updateNote);
   const deleteNote = useAppStore((s) => s.deleteNote);
   const addVoiceMemo = useAppStore((s) => s.addVoiceMemo);
+  const updateVoiceMemo = useAppStore((s) => s.updateVoiceMemo);
   const deleteVoiceMemo = useAppStore((s) => s.deleteVoiceMemo);
   const addVaultDoc = useAppStore((s) => s.addVaultDoc);
+  const updateVaultDoc = useAppStore((s) => s.updateVaultDoc);
   const deleteVaultDoc = useAppStore((s) => s.deleteVaultDoc);
+  const sync = useAppStore((s) => s.sync);
+  const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
 
   const [section, setSection] = useState<'notes' | 'voice' | 'vault'>(initialSection || 'notes');
+  const [refreshing, setRefreshing] = useState(false);
+  const [transferBusy, setTransferBusy] = useState<string | null>(null);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [importKeyText, setImportKeyText] = useState('');
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    const res = await syncNow('manual');
+    setRefreshing(false);
+    if (!res.ok) showToast(res.message);
+  };
+
+  const canUploadToDrive = Boolean(sync.account?.driveConnected && sync.isOnline);
 
   useEffect(() => {
     if (initialSection) setSection(initialSection);
@@ -181,10 +203,174 @@ export function VaultScreen({
     }
   };
 
-  const saveNote = () => {
+  const scanWithCamera = async (target: 'note' | 'vault') => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        showToast('Camera permission required to scan documents.');
+        return;
+      }
+      const res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+      if (res.canceled || !res.assets?.[0]) return;
+      const img = res.assets[0];
+      const name = img.fileName || `scan_${Date.now()}.jpg`;
+      if (target === 'note') {
+        setNAtts((prev) => [
+          ...prev,
+          {
+            id: createId('att'),
+            name,
+            mimeType: img.mimeType || 'image/jpeg',
+            size: img.fileSize || 0,
+            localUri: img.uri,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        setDUri(img.uri);
+        if (!dTitle.trim()) setDTitle(name);
+      }
+      showToast('Scan captured!');
+    } catch {
+      showToast('Camera unavailable on this device.');
+    }
+  };
+
+  const openOrDownloadDriveFile = async (opts: {
+    id: string;
+    localUri?: string;
+    driveFileId?: string;
+    fileName: string;
+    onDownloaded?: (uri: string) => void;
+  }) => {
+    if (opts.localUri) {
+      await shareFile(opts.localUri);
+      return;
+    }
+    if (!opts.driveFileId || !sync.account?.driveConnected || !sync.isOnline) {
+      showToast('Connect Google Drive online to download this file.');
+      return;
+    }
+    setTransferBusy(opts.id);
+    try {
+      const uri = await downloadBinaryFileFromDrive(sync.account, opts.driveFileId, opts.fileName);
+      opts.onDownloaded?.(uri);
+      await shareFile(uri);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Download failed.');
+    } finally {
+      setTransferBusy(null);
+    }
+  };
+
+  const uploadVoiceMemoNow = async (vmId: string, localUri: string | undefined, title: string) => {
+    if (!localUri) {
+      showToast('No local audio file to upload.');
+      return;
+    }
+    if (!canUploadToDrive || !sync.account) {
+      showToast('Connect Google Drive online first.');
+      return;
+    }
+    setTransferBusy(vmId);
+    try {
+      const res = await uploadBinaryFileToDrive(sync.account, {
+        localUri,
+        fileName: `${title.replace(/\s+/g, '_')}.m4a`,
+        mimeType: 'audio/m4a',
+        subfolder: 'VoiceMemos',
+      });
+      updateVoiceMemo(vmId, { driveFileId: res.driveFileId });
+      showToast('Voice memo uploaded to ScholarDrive/VoiceMemos!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setTransferBusy(null);
+    }
+  };
+
+  const uploadNoteAttachmentNow = async (noteId: string, att: AttachmentMeta) => {
+    if (!att.localUri || !canUploadToDrive || !sync.account) {
+      showToast('Connect Google Drive online first.');
+      return;
+    }
+    setTransferBusy(att.id);
+    try {
+      const res = await uploadBinaryFileToDrive(sync.account, {
+        localUri: att.localUri,
+        fileName: att.name,
+        mimeType: att.mimeType,
+        subfolder: 'Courses',
+        existingFileId: att.driveFileId,
+      });
+      const targetNote = data.notes.find((x) => x.id === noteId);
+      if (targetNote) {
+        updateNote(noteId, {
+          attachments: targetNote.attachments.map((a) =>
+            a.id === att.id ? { ...a, driveFileId: res.driveFileId } : a
+          ),
+        });
+      }
+      showToast(`Uploaded "${att.name}" to Drive!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setTransferBusy(null);
+    }
+  };
+
+  const uploadVaultDocFileNow = async (doc: VaultDoc) => {
+    if (!doc.localUri || !canUploadToDrive || !sync.account) {
+      showToast('Connect Google Drive online first.');
+      return;
+    }
+    setTransferBusy(doc.id);
+    try {
+      const res = await uploadBinaryFileToDrive(sync.account, {
+        localUri: doc.localUri,
+        fileName: `${doc.title.replace(/\s+/g, '_')}_${doc.docType}`,
+        mimeType: 'application/octet-stream',
+        subfolder: 'Vault_Encrypted',
+        existingFileId: doc.driveFileId,
+      });
+      updateVaultDoc(doc.id, { driveFileId: res.driveFileId });
+      showToast('Document uploaded to ScholarDrive/Vault_Encrypted!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setTransferBusy(null);
+    }
+  };
+
+  const saveNote = async () => {
     if (!nTitle.trim()) {
       showToast('Enter a note title.');
       return;
+    }
+    let finalAtts = nAtts;
+    // Feature #1: Auto-upload attached PDFs/photos directly to ScholarDrive/Courses/ when connected!
+    if (canUploadToDrive && sync.account && nAtts.length > 0) {
+      setTransferBusy('saving_note');
+      const uploaded: AttachmentMeta[] = [];
+      for (const att of nAtts) {
+        if (att.localUri && !att.driveFileId) {
+          try {
+            const res = await uploadBinaryFileToDrive(sync.account, {
+              localUri: att.localUri,
+              fileName: att.name,
+              mimeType: att.mimeType,
+              subfolder: 'Courses',
+            });
+            uploaded.push({ ...att, driveFileId: res.driveFileId });
+          } catch {
+            uploaded.push(att);
+          }
+        } else {
+          uploaded.push(att);
+        }
+      }
+      finalAtts = uploaded;
+      setTransferBusy(null);
     }
     addNote({
       title: nTitle.trim(),
@@ -195,14 +381,19 @@ export function VaultScreen({
         .map((x) => x.trim())
         .filter(Boolean),
       pinned: false,
-      attachments: nAtts,
+      attachments: finalAtts,
     });
+    const uploadedCount = finalAtts.filter((a) => Boolean(a.driveFileId)).length;
     setNTitle('');
     setNBody('');
     setNTags('');
     setNAtts([]);
     setNoteOpen(false);
-    showToast('Note saved locally (queued for Drive sync)!');
+    showToast(
+      uploadedCount > 0
+        ? `Note saved & ${uploadedCount} file${uploadedCount === 1 ? '' : 's'} uploaded to Drive!`
+        : 'Note saved!'
+    );
   };
 
   // Voice recording controls
@@ -229,17 +420,33 @@ export function VaultScreen({
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const uri = recorder.uri || undefined;
       const dur = Math.max(1, Math.round((recState.durationMillis || 0) / 1000));
+      const memoTitle = recTitle.trim() || `Lecture Memo (${new Date().toLocaleTimeString().slice(0, 5)})`;
+      let driveFileId: string | undefined;
+      if (canUploadToDrive && sync.account && uri) {
+        try {
+          const up = await uploadBinaryFileToDrive(sync.account, {
+            localUri: uri,
+            fileName: `${memoTitle.replace(/\s+/g, '_')}.m4a`,
+            mimeType: 'audio/m4a',
+            subfolder: 'VoiceMemos',
+          });
+          driveFileId = up.driveFileId;
+        } catch {
+          // Saved locally — user can tap cloud icon to retry upload anytime
+        }
+      }
       addVoiceMemo({
-        title: recTitle.trim() || `Lecture Memo (${new Date().toLocaleTimeString().slice(0, 5)})`,
+        title: memoTitle,
         subjectId: recSubId,
         durationSec: dur,
         localUri: uri,
+        driveFileId,
         mimeType: 'audio/m4a',
         bookmarks: recBookmarks,
       });
       setRecTitle('');
       setRecBookmarks([]);
-      showToast('Voice memo saved with bookmarks!');
+      showToast(driveFileId ? 'Voice memo saved & uploaded to Drive!' : 'Voice memo saved with bookmarks!');
     } catch {
       showToast('Error saving recording.');
     }
@@ -335,12 +542,28 @@ export function VaultScreen({
           ? '****'
           : undefined;
 
+    let driveFileId: string | undefined;
+    if (canUploadToDrive && sync.account && dUri) {
+      try {
+        const up = await uploadBinaryFileToDrive(sync.account, {
+          localUri: dUri,
+          fileName: `${dTitle.trim().replace(/\s+/g, '_')}_${dType}`,
+          mimeType: 'application/octet-stream',
+          subfolder: 'Vault_Encrypted',
+        });
+        driveFileId = up.driveFileId;
+      } catch {
+        // user can retry upload via cloud icon
+      }
+    }
+
     addVaultDoc({
       title: dTitle.trim(),
       docType: dType,
       docNumberMasked: masked,
       encryptedPayload,
       localUri: dUri,
+      driveFileId,
       isEncryptedOnDrive: true,
       expiryDate: dExpiry.trim() || undefined,
     });
@@ -350,7 +573,7 @@ export function VaultScreen({
     setDExpiry('');
     setDUri(undefined);
     setDocOpen(false);
-    showToast('Encrypted with AES-256 & stored safely!');
+    showToast(driveFileId ? 'Encrypted & uploaded to Drive Vault!' : 'Encrypted with AES-256 & stored safely!');
   };
 
   const toggleRevealSecret = async (doc: VaultDoc) => {
@@ -386,6 +609,9 @@ export function VaultScreen({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+        }
         contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
       >
         <ScreenHeader
@@ -453,16 +679,39 @@ export function VaultScreen({
                   {n.attachments.length > 0 ? (
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                       {n.attachments.map((att) => (
-                        <TouchableOpacity
-                          key={att.id}
-                          onPress={() => shareFile(att.localUri)}
-                          style={[styles.attChip, { backgroundColor: theme.primarySoft }]}
-                        >
-                          <Ionicons name="attach" size={13} color={theme.primary} />
-                          <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '700', color: theme.primary, maxWidth: 160 }}>
-                            {att.name} ({formatBytes(att.size)})
-                          </Text>
-                        </TouchableOpacity>
+                        <View key={att.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <TouchableOpacity
+                            onPress={() =>
+                              openOrDownloadDriveFile({
+                                id: att.id,
+                                localUri: att.localUri,
+                                driveFileId: att.driveFileId,
+                                fileName: att.name,
+                                onDownloaded: (uri) =>
+                                  updateNote(n.id, {
+                                    attachments: n.attachments.map((x) =>
+                                      x.id === att.id ? { ...x, localUri: uri } : x
+                                    ),
+                                  }),
+                              })
+                            }
+                            style={[styles.attChip, { backgroundColor: theme.primarySoft }]}
+                          >
+                            <Ionicons
+                              name={att.driveFileId ? 'cloud-done' : 'attach'}
+                              size={13}
+                              color={att.driveFileId ? theme.success : theme.primary}
+                            />
+                            <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '700', color: theme.primary, maxWidth: 150 }}>
+                              {transferBusy === att.id ? 'Syncing…' : `${att.name} (${formatBytes(att.size)})`}
+                            </Text>
+                          </TouchableOpacity>
+                          {!att.driveFileId && att.localUri && canUploadToDrive ? (
+                            <TouchableOpacity onPress={() => uploadNoteAttachmentNow(n.id, att)}>
+                              <Ionicons name="cloud-upload-outline" size={16} color={theme.primary} />
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
                       ))}
                     </View>
                   ) : null}
@@ -528,10 +777,26 @@ export function VaultScreen({
                       <Text style={{ fontSize: 14, fontWeight: '800', color: theme.text }}>{v.title}</Text>
                       <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
                         {formatDuration(v.durationSec)} • {formatRelativeTime(v.createdAt)}
+                        {v.driveFileId ? ' • Drive ✓' : ''}
                       </Text>
                     </View>
-                    <TouchableOpacity onPress={() => shareFile(v.localUri)}>
-                      <Ionicons name="share-outline" size={18} color={theme.primary} />
+                    {!v.driveFileId && v.localUri && canUploadToDrive ? (
+                      <TouchableOpacity onPress={() => uploadVoiceMemoNow(v.id, v.localUri, v.title)}>
+                        <Ionicons name="cloud-upload-outline" size={18} color={theme.primary} />
+                      </TouchableOpacity>
+                    ) : null}
+                    <TouchableOpacity
+                      onPress={() =>
+                        openOrDownloadDriveFile({
+                          id: v.id,
+                          localUri: v.localUri,
+                          driveFileId: v.driveFileId,
+                          fileName: `${v.title}.m4a`,
+                          onDownloaded: (uri) => updateVoiceMemo(v.id, { localUri: uri }),
+                        })
+                      }
+                    >
+                      <Ionicons name={v.localUri ? 'share-outline' : 'cloud-download-outline'} size={18} color={theme.primary} />
                     </TouchableOpacity>
                     <TouchableOpacity onPress={() => deleteVoiceMemo(v.id)}>
                       <Ionicons name="trash-outline" size={18} color={theme.danger} />
@@ -575,11 +840,16 @@ export function VaultScreen({
         ) : (
           /* UNLOCKED VAULT */
           <>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <Badge label="UNLOCKED • AES-256 ACTIVE" bg={theme.successSoft} fg={theme.success} />
-              <TouchableOpacity onPress={() => { setVaultUnlocked(false); setRevealed({}); }}>
-                <Text style={{ color: theme.danger, fontWeight: '700', fontSize: 13 }}>Lock Now</Text>
-              </TouchableOpacity>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+              <Badge label="UNLOCKED • AUTO-LOCKS" bg={theme.successSoft} fg={theme.success} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <TouchableOpacity onPress={() => setKeyModalOpen(true)}>
+                  <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12.5 }}>Key Backup</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { setVaultUnlocked(false); setRevealed({}); }}>
+                  <Text style={{ color: theme.danger, fontWeight: '700', fontSize: 12.5 }}>Lock Now</Text>
+                </TouchableOpacity>
+              </View>
             </View>
             {data.vaultDocs.length === 0 ? (
               <EmptyState
@@ -601,14 +871,30 @@ export function VaultScreen({
                         {doc.docType.toUpperCase()}
                         {doc.docNumberMasked ? ` • ${doc.docNumberMasked}` : ''}
                         {doc.expiryDate ? ` • Exp ${doc.expiryDate}` : ''}
+                        {doc.driveFileId ? ' • Drive ✓' : ''}
                       </Text>
                     </View>
                     <TouchableOpacity onPress={() => toggleRevealSecret(doc)}>
                       <Ionicons name={revealed[doc.id] ? 'eye-off-outline' : 'eye-outline'} size={19} color={theme.primary} />
                     </TouchableOpacity>
-                    {doc.localUri ? (
-                      <TouchableOpacity onPress={() => shareFile(doc.localUri)}>
-                        <Ionicons name="share-outline" size={18} color={theme.accent} />
+                    {!doc.driveFileId && doc.localUri && canUploadToDrive ? (
+                      <TouchableOpacity onPress={() => uploadVaultDocFileNow(doc)}>
+                        <Ionicons name="cloud-upload-outline" size={18} color={theme.primary} />
+                      </TouchableOpacity>
+                    ) : null}
+                    {doc.localUri || doc.driveFileId ? (
+                      <TouchableOpacity
+                        onPress={() =>
+                          openOrDownloadDriveFile({
+                            id: doc.id,
+                            localUri: doc.localUri,
+                            driveFileId: doc.driveFileId,
+                            fileName: doc.title,
+                            onDownloaded: (uri) => updateVaultDoc(doc.id, { localUri: uri }),
+                          })
+                        }
+                      >
+                        <Ionicons name={doc.localUri ? 'share-outline' : 'cloud-download-outline'} size={18} color={theme.accent} />
                       </TouchableOpacity>
                     ) : null}
                     <TouchableOpacity onPress={() => deleteVaultDoc(doc.id)}>
@@ -652,15 +938,23 @@ export function VaultScreen({
               ))}
             </View>
             <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
-              <PrimaryButton theme={theme} label="Attach PDF / File" icon="document-attach-outline" variant="secondary" onPress={() => pickDocument('note')} style={{ flex: 1 }} />
-              <PrimaryButton theme={theme} label="Attach Photo" icon="image-outline" variant="secondary" onPress={() => pickPhoto('note')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="PDF / File" icon="document-attach-outline" variant="secondary" onPress={() => pickDocument('note')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="Photo" icon="image-outline" variant="secondary" onPress={() => pickPhoto('note')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="Scan" icon="camera-outline" variant="secondary" onPress={() => scanWithCamera('note')} style={{ flex: 1 }} />
             </View>
             {nAtts.map((a) => (
               <Text key={a.id} style={{ fontSize: 12, color: theme.primary, marginBottom: 4 }}>
-                📎 {a.name} ({formatBytes(a.size)})
+                📎 {a.name} ({formatBytes(a.size)}) {canUploadToDrive ? '• auto-uploads to Drive' : ''}
               </Text>
             ))}
-            <PrimaryButton theme={theme} label="Save Note" icon="checkmark-circle" onPress={saveNote} style={{ marginTop: 8 }} />
+            <PrimaryButton
+              theme={theme}
+              label={transferBusy === 'saving_note' ? 'Uploading to Drive...' : 'Save Note'}
+              icon="checkmark-circle"
+              disabled={transferBusy === 'saving_note'}
+              onPress={saveNote}
+              style={{ marginTop: 8 }}
+            />
           </ScrollView>
           </KeyboardSafe>
         </SafeAreaView>
@@ -688,11 +982,71 @@ export function VaultScreen({
             <LabeledInput theme={theme} label="Expiry Date (opt.)" value={dExpiry} onChangeText={setDExpiry} placeholder="YYYY-MM-DD" />
             <LabeledInput theme={theme} label="Private Notes (encrypted)" value={dNotes} onChangeText={setDNotes} multiline placeholder="e.g. Issue office, emergency contact..." />
             <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
-              <PrimaryButton theme={theme} label="Attach File" icon="document-attach-outline" variant="secondary" onPress={() => pickDocument('vault')} style={{ flex: 1 }} />
-              <PrimaryButton theme={theme} label="Attach Photo" icon="image-outline" variant="secondary" onPress={() => pickPhoto('vault')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="File" icon="document-attach-outline" variant="secondary" onPress={() => pickDocument('vault')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="Photo" icon="image-outline" variant="secondary" onPress={() => pickPhoto('vault')} style={{ flex: 1 }} />
+              <PrimaryButton theme={theme} label="Scan" icon="camera-outline" variant="secondary" onPress={() => scanWithCamera('vault')} style={{ flex: 1 }} />
             </View>
-            {dUri ? <Text style={{ fontSize: 11.5, color: theme.success, marginBottom: 8 }}>✓ File attached locally</Text> : null}
+            {dUri ? (
+              <Text style={{ fontSize: 11.5, color: theme.success, marginBottom: 8 }}>
+                ✓ File ready {canUploadToDrive ? '• will upload to ScholarDrive/Vault_Encrypted/' : '• saved locally'}
+              </Text>
+            ) : null}
             <PrimaryButton theme={theme} label="Encrypt & Save to Vault" icon="shield-checkmark" onPress={saveVaultDoc} />
+          </ScrollView>
+          </KeyboardSafe>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Feature #5: Cross-Device Vault Recovery Key Modal */}
+      <Modal visible={keyModalOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setKeyModalOpen(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+          <KeyboardSafe>
+          <View style={styles.modalHead}>
+            <Text style={[styles.title, { color: theme.text }]}>Cross-Device Vault Key</Text>
+            <TouchableOpacity onPress={() => setKeyModalOpen(false)}>
+              <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 15 }}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16 }}>
+            <Text style={{ fontSize: 12.5, color: theme.textSecondary, lineHeight: 18, marginBottom: 12 }}>
+              Your Aadhaar, PAN &amp; secrets are encrypted with a 256-bit AES key stored only inside this device&apos;s Keychain. Copy this key once to your iPad so synced Drive vault items decrypt on BOTH devices!
+            </Text>
+            <PrimaryButton
+              theme={theme}
+              label="Copy This Device's Recovery Key"
+              icon="copy-outline"
+              onPress={async () => {
+                const key = await exportVaultRecoveryKey();
+                await Clipboard.setStringAsync(key);
+                showToast('256-bit Vault key copied! Keep it strictly private.');
+              }}
+              style={{ marginBottom: 16 }}
+            />
+            <LabeledInput
+              theme={theme}
+              label="Or Import Key from Your Other Device"
+              value={importKeyText}
+              onChangeText={setImportKeyText}
+              autoCapitalize="none"
+              placeholder="Paste 64-character hex key..."
+            />
+            <PrimaryButton
+              theme={theme}
+              label="Import Key into Keychain"
+              icon="key-outline"
+              variant="secondary"
+              onPress={async () => {
+                const res = await importVaultRecoveryKey(importKeyText);
+                if (res.ok) {
+                  setImportKeyText('');
+                  setRevealed({});
+                  setKeyModalOpen(false);
+                  showToast('Recovery key imported! Drive vault docs will now decrypt.');
+                } else {
+                  Alert.alert('Invalid Key', res.error || 'Could not import key.');
+                }
+              }}
+            />
           </ScrollView>
           </KeyboardSafe>
         </SafeAreaView>

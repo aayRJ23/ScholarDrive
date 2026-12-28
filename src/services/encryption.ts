@@ -31,6 +31,31 @@ export async function getOrCreateVaultKey(): Promise<string> {
   }
 }
 
+/**
+ * Export the 256-bit AES Vault key so the user can move/mirror it to their iPad securely.
+ */
+export async function exportVaultRecoveryKey(): Promise<string> {
+  return getOrCreateVaultKey();
+}
+
+/**
+ * Import an existing 256-bit AES Vault key (64 hex chars) from another device (e.g. iPhone → iPad).
+ */
+export async function importVaultRecoveryKey(rawKey: string): Promise<{ ok: boolean; error?: string }> {
+  const cleaned = rawKey.trim().toLowerCase().replace(/\s+/g, '');
+  if (!/^[0-9a-f]{32,128}$/.test(cleaned)) {
+    return { ok: false, error: 'Invalid recovery key — paste the exact 64-character hex key.' };
+  }
+  try {
+    await SecureStore.setItemAsync(VAULT_KEY_STORE, cleaned.slice(0, 64), {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Could not save key to device Keychain.' };
+  }
+}
+
 export async function hashPin(pin: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `scholardrive::${pin.trim()}`);
 }

@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { GoogleAccountInfo, PersistedData } from '../types/models';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -275,6 +276,89 @@ export async function cleanupLegacyConflictFiles(
   } while (pageToken);
 
   return { rootFolderId, trashedCount };
+}
+
+/**
+ * Uploads any real local binary file (PDF, photo, whiteboard scan, voice memo, Vault document)
+ * straight into `My Drive/ScholarDrive/<subfolder>/` via multipart upload.
+ */
+export async function uploadBinaryFileToDrive(
+  account: GoogleAccountInfo,
+  opts: {
+    localUri: string;
+    fileName: string;
+    mimeType: string;
+    subfolder: 'Courses' | 'VoiceMemos' | 'Vault_Encrypted';
+    existingFileId?: string;
+  }
+): Promise<{ driveFileId: string; folderId: string; rootFolderId: string }> {
+  const tree = await ensureScholarDriveTree(account.accessToken);
+  const folderId =
+    opts.subfolder === 'VoiceMemos'
+      ? tree.voiceFolderId
+      : opts.subfolder === 'Vault_Encrypted'
+        ? tree.vaultFolderId
+        : tree.coursesFolderId;
+
+  const base64Data = await FileSystem.readAsStringAsync(opts.localUri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+
+  const safeName = opts.fileName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 140) || `file_${Date.now()}`;
+  const boundary = `sd_bin_${Date.now()}`;
+  const metadata = opts.existingFileId
+    ? { name: safeName }
+    : { name: safeName, parents: [folderId], mimeType: opts.mimeType };
+
+  const body =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${opts.mimeType || 'application/octet-stream'}\r\n` +
+    `Content-Transfer-Encoding: base64\r\n\r\n` +
+    `${base64Data}\r\n` +
+    `--${boundary}--`;
+
+  if (opts.existingFileId) {
+    await driveFetch(`${DRIVE_UPLOAD}/files/${opts.existingFileId}?uploadType=multipart`, account.accessToken, {
+      method: 'PATCH',
+      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+      body,
+    });
+    return { driveFileId: opts.existingFileId, folderId, rootFolderId: tree.rootFolderId };
+  }
+
+  const res = await driveFetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id`, account.accessToken, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  const created = (await res.json()) as { id: string };
+  return { driveFileId: created.id, folderId, rootFolderId: tree.rootFolderId };
+}
+
+/**
+ * Downloads a binary file from Google Drive to the local app cache so users can open/preview/share on any device.
+ */
+export async function downloadBinaryFileFromDrive(
+  account: GoogleAccountInfo,
+  driveFileId: string,
+  fileName: string
+): Promise<string> {
+  const safeName = fileName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || `drive_${driveFileId}`;
+  const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
+  const targetUri = `${baseDir}sd_${driveFileId.slice(0, 10)}_${safeName}`;
+  const result = await FileSystem.downloadAsync(
+    `${DRIVE_API}/files/${driveFileId}?alt=media`,
+    targetUri,
+    { headers: { Authorization: `Bearer ${account.accessToken}` } }
+  );
+  if (result.status === 401) throw new Error('GOOGLE_TOKEN_EXPIRED');
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`Download failed (${result.status})`);
+  }
+  return result.uri;
 }
 
 /**

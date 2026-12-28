@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +20,7 @@ import { AppTheme, useLayout } from '../theme/theme';
 import { CalendarEventType } from '../types/models';
 import {
   DAY_SHORT,
+  daysBetween,
   formatPrettyDate,
   formatTime12h,
   getDayOfWeek,
@@ -45,7 +47,16 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
   const addCalendarEvent = useAppStore((s) => s.addCalendarEvent);
   const deleteCalendarEvent = useAppStore((s) => s.deleteCalendarEvent);
   const importAcademicBundle = useAppStore((s) => s.importAcademicBundle);
+  const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    const res = await syncNow('manual');
+    setRefreshing(false);
+    if (!res.ok) showToast(res.message);
+  };
 
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -154,6 +165,9 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+        }
         contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
       >
         <ScreenHeader
@@ -268,7 +282,10 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
               </Card>
             ) : null}
 
-            {selectedEvents.map((e) => (
+            {selectedEvents.map((e) => {
+              const diff = daysBetween(todayKey, e.date);
+              const badgeTxt = diff === 0 ? 'TODAY' : diff > 0 ? `${diff}d left` : 'Past';
+              return (
               <Card
                 key={e.id}
                 theme={theme}
@@ -276,7 +293,14 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <View style={{ flex: 1 }}>
-                    <Badge label={e.type.toUpperCase()} bg={theme.surfaceAlt} fg={eventColor(e.type)} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Badge label={e.type.toUpperCase()} bg={theme.surfaceAlt} fg={eventColor(e.type)} />
+                      <Badge
+                        label={badgeTxt}
+                        bg={diff === 0 ? theme.dangerSoft : diff > 0 ? theme.primarySoft : theme.surfaceAlt}
+                        fg={diff === 0 ? theme.danger : diff > 0 ? theme.primary : theme.textMuted}
+                      />
+                    </View>
                     <Text style={{ fontSize: 14.5, fontWeight: '800', color: theme.text, marginTop: 4 }}>
                       {e.title}
                     </Text>
@@ -294,7 +318,8 @@ export function CalendarScreen({ theme, onOpenDrawer }: { theme: AppTheme; onOpe
                   </TouchableOpacity>
                 </View>
               </Card>
-            ))}
+              );
+            })}
 
             {selectedHw.map((h) => (
               <Card key={h.id} theme={theme} style={{ marginBottom: 8, borderLeftWidth: 4, borderLeftColor: theme.warning }}>

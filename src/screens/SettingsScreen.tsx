@@ -474,6 +474,24 @@ export function SettingsScreen({ theme, onBack }: { theme: AppTheme; onBack?: ()
             }}
           />
         </View>
+        <View style={{ backgroundColor: theme.surfaceAlt, borderRadius: 10, padding: 9, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.text }}>Share-to-ScholarDrive Link (iOS Shortcuts)</Text>
+            <Text numberOfLines={1} style={{ fontSize: 10.5, color: theme.textMuted }}>
+              scholardrive://share?title=...&amp;text=...
+            </Text>
+          </View>
+          <PrimaryButton
+            theme={theme}
+            label="Copy"
+            variant="secondary"
+            style={{ paddingVertical: 5, paddingHorizontal: 10 }}
+            onPress={async () => {
+              await Clipboard.setStringAsync('scholardrive://share?title=Shared&text=');
+              showToast('Deep-link URL copied for iOS Shortcuts!');
+            }}
+          />
+        </View>
         <PrimaryButton
           theme={theme}
           label="Factory Reset (Clear Data & Accounts)"

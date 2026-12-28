@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -45,7 +46,16 @@ export function FocusScreen({
   const addReminder = useAppStore((s) => s.addReminder);
   const toggleReminderEnabled = useAppStore((s) => s.toggleReminderEnabled);
   const deleteReminder = useAppStore((s) => s.deleteReminder);
+  const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    const res = await syncNow('manual');
+    setRefreshing(false);
+    if (!res.ok) showToast(res.message);
+  };
 
   const [tab, setTab] = useState<'timer' | 'reminders'>(initialSubTab || 'timer');
 
@@ -167,6 +177,9 @@ export function FocusScreen({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+        }
         contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
       >
         <ScreenHeader

@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
+import React, { useMemo, useState } from 'react';
+import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AnimatedProgressBar, FadeSlideIn, PressableScale, PulseDot } from '../components/Motion';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/UI';
 import { buildDailyMentorInsight } from '../services/mentor';
@@ -40,7 +40,17 @@ export function TodayScreen({
   const markAttendance = useAppStore((s) => s.markAttendance);
   const toggleHomework = useAppStore((s) => s.toggleHomework);
   const toggleReminderCompletedDate = useAppStore((s) => s.toggleReminderCompletedDate);
+  const syncNow = useAppStore((s) => s.syncNow);
   const showToast = useAppStore((s) => s.showToast);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const res = await syncNow('manual');
+    setRefreshing(false);
+    if (!res.ok) showToast(res.message);
+  };
 
   const todayKey = toDateKey();
   const dayOfWeek = getDayOfWeek(todayKey);
@@ -133,6 +143,11 @@ export function TodayScreen({
     );
   }, [data.timerSessions, todayKey]);
 
+  const dailyStudyTargetTotal = useMemo(
+    () => data.subjects.reduce((acc, s) => acc + (s.dailyStudyTargetMins || 0), 0),
+    [data.subjects]
+  );
+
   // Real context-aware AI Mentor insight driven by live timetable, HW, exams & attendance
   const mentorInsight = useMemo(() => buildDailyMentorInsight(data), [data]);
 
@@ -145,6 +160,9 @@ export function TodayScreen({
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       scrollEventThrottle={16}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+      }
       contentContainerStyle={[styles.scroll, isTablet && { paddingHorizontal: 22 }]}
     >
       {/* Top Consistent Header */}
@@ -227,6 +245,24 @@ export function TodayScreen({
             <Text style={[styles.kpiLbl, { color: theme.textMuted }]} numberOfLines={1}>Notes</Text>
           </Card>
         </View>
+        {dailyStudyTargetTotal > 0 ? (
+          <Card theme={theme} style={{ marginBottom: 8, paddingVertical: 10 }} onPress={() => setActiveTab('focus')}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: theme.text }}>
+                Daily Study Progress (linked to Timer)
+              </Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                {todayFocusMins} / {dailyStudyTargetTotal} min
+              </Text>
+            </View>
+            <AnimatedProgressBar
+              progress={Math.min(1, todayFocusMins / dailyStudyTargetTotal)}
+              trackColor={theme.surfaceAlt}
+              fillColor={todayFocusMins >= dailyStudyTargetTotal ? theme.success : theme.primary}
+              height={7}
+            />
+          </Card>
+        ) : null}
       </FadeSlideIn>
 
       {todayHoliday ? (
@@ -424,7 +460,9 @@ export function TodayScreen({
           ) : (
             urgentHomework.map((hw) => {
               const sub = data.subjects.find((s) => s.id === hw.subjectId);
-              const isOverdue = hw.dueDate < todayKey;
+              const diff = daysBetween(todayKey, hw.dueDate);
+              const isOverdue = diff < 0;
+              const countdown = isOverdue ? 'OVERDUE' : diff === 0 ? 'TODAY' : `${diff}d left`;
               return (
                 <Card key={hw.id} theme={theme} style={styles.remRow} onPress={() => toggleHomework(hw.id)}>
                   <Ionicons name="square-outline" size={21} color={isOverdue ? theme.danger : theme.primary} />
@@ -432,8 +470,7 @@ export function TodayScreen({
                     <Text style={[styles.remTitle, { color: theme.text }]}>{hw.title}</Text>
                     <Text style={{ fontSize: 11.5, color: isOverdue ? theme.danger : theme.textMuted }}>
                       {sub ? `${sub.code} • ` : ''}
-                      {isOverdue ? 'OVERDUE • ' : ''}
-                      Due {formatPrettyDate(hw.dueDate)}
+                      {countdown} • {formatPrettyDate(hw.dueDate)}
                       {hw.dueTime ? ` at ${formatTime12h(hw.dueTime)}` : ''}
                     </Text>
                   </View>
